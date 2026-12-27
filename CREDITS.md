@@ -88,7 +88,7 @@ Sycamo made the pictures in this repository from the photographs below, all free
 - Author: Basile Morin
 - Licence: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
 - Changes: Saved again in sRGB, at a smaller size and without its original metadata, then set by Sycamo into the pictures below.
-- Appears in: `site/assets/covers/booth.webp`, `site/assets/hero.mp4`, `site/assets/looks/camcorder.webp`, `site/assets/looks/player.webp`, `site/assets/looks/polaroid.webp`, `site/assets/og.jpg`, `site/assets/pages/01.webp`
+- Appears in: `site/assets/covers/booth.webp`, `site/assets/hero.mp4`, `site/assets/looks/camcorder.webp`, `site/assets/looks/player.webp`, `site/assets/looks/polaroid.webp`, `site/assets/pages/01.webp`
 
 ### [Torii path with lantern at Fushimi Inari Taisha Shrine, Kyoto, Japan](https://commons.wikimedia.org/wiki/File:Torii_path_with_lantern_at_Fushimi_Inari_Taisha_Shrine,_Kyoto,_Japan.jpg)
 
@@ -334,7 +334,7 @@ Sycamo made the pictures in this repository from the photographs below, all free
 - Author: Kent Wang from Barcelona, Spain
 - Licence: [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/)
 - Changes: Saved again in sRGB, at a smaller size and without its original metadata, then set by Sycamo into the pictures below.
-- Appears in: `site/assets/covers/press.webp`, `site/assets/covers/stamps.webp`, `site/assets/looks/kraft.webp`, `site/assets/looks/museum.webp`, `site/assets/looks/postcard.webp`, `site/assets/looks/press.webp`
+- Appears in: `site/assets/covers/press.webp`, `site/assets/covers/stamps.webp`, `site/assets/looks/kraft.webp`, `site/assets/looks/museum.webp`, `site/assets/looks/postcard.webp`, `site/assets/looks/press.webp`, `site/assets/og.jpg`
 
 ### [Hallstatt (50382769462)](https://commons.wikimedia.org/wiki/File:Hallstatt_%2850382769462%29.jpg)
 

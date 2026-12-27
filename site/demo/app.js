@@ -103,6 +103,8 @@ const plain = text => {
 };
 // Why something failed, as the service or the browser said it.
 const why = err => (EN ? plain(err.message) : err.message);
+// Why a call to the service failed: as the service said, or that the connection dropped when no answer came.
+const cause = err => (err.status ? why(err) : say("网络断了", "The connection dropped."));
 const SWITCHES = say({travellers: ["认出旅伴", "按标过的脸认出谁是旅伴，下面几条都要用到"], held: ["放下路人和物件", "主角是路人、只拍了食物或物件的照片不进精选"],
   shot: ["同一镜头只留一张", "同样的旅伴十秒之内只留一张"], smile: ["看笑容", "旅伴笑得越开心，照片分越高"],
   lead: ["自动选主图", "挑一张旅伴都笑着的照片或一张空镜做海报主图"], food: ["美食页", "没进精选的食物照片拼成一张，放在组图最后，排叙事顺序时放在收尾那张之前"],
@@ -373,6 +375,12 @@ const stage = (t, date) => (t.making || {})[date];
 const doing = (t, date) => ({running: say("正在做", "Making…"), queued: say("排队中", "Queued")})[stage(t, date)] || "";
 // Whether the prepare under way makes the days that wait once it is done.
 const waits = t => Boolean(t.preparing && t.prepare_makes_days);
+// The parts a day leaves for later, named in a line, in Chinese with 和 before the last and in English with "and".
+const PART = say({live: "实况照片", looks: "其他样式", video: "视频"}, {live: "the Live Photos", looks: "the other looks", video: "the movie"});
+const parted = parts => {
+  const names = parts.map(p => PART[p]), joined = names.length > 1 ? names.slice(0, -1).join(say("、", ", ")) + say("和", " and ") + names.at(-1) : names[0] || "";
+  return EN ? joined.charAt(0).toUpperCase() + joined.slice(1) : joined;
+};
 
 // The days of a trip, each by the picture that stands for it, with what the service is doing to it.
 function cards(name, t) {
@@ -399,11 +407,12 @@ function progress(t) {
 }
 
 let ticking;
-// While the service prepares a trip or makes its days, a page follows the trip every few seconds until it is done.
-function track(t, then) {
+// While the service prepares a trip or makes its days, or what the day of date leaves for later, a page follows the
+// trip every few seconds until it is done.
+function track(t, then, date) {
   const here = location.hash;
   clearTimeout(ticking);
-  if (!t.preparing && !Object.keys(t.making || {}).length) return;
+  if (!t.preparing && !Object.keys(t.making || {}).length && !(date && (t.later || {})[date])) return;
   ticking = setTimeout(async () => {
     const now = location.hash === here && await api("trips/" + encodeURIComponent(t.trip)).catch(() => null);
     if (now && location.hash === here) then(now);
@@ -700,13 +709,15 @@ async function day(name, date) {
   if (!made) {
     const now = stage(t, date) || (waits(t) ? "waits" : "");
     const heads = say({running: "这一天正在做", queued: "这一天排队中", waits: "正在整理照片"}, {running: "Making this day…", queued: "This day is queued", waits: "Sorting the photos"});
-    const says = say({running: "正在选出这一天最好的照片，做成封面、一组图和视频，一两分钟就好", queued: "排在前面的做完就做这一天", waits: "整理好以后就做这一天"},
-      {running: "Choosing the day's best photos and making its covers, carousel and movie, which takes a minute or two",
-        queued: "This day is made once the ones before it are done", waits: "This day is made once the photos are sorted"});
+    const says = say({running: "正在选出这一天最好的照片，先做封面和一组图，做好就在这里打开，实况照片、样式和视频随后就来。",
+      queued: "排在前面的做完就做这一天，做好以后这里会自己打开。", waits: "整理好以后就做这一天，做好以后这里会自己打开。"},
+    {running: "Choosing the day's best photos and making its covers and carousel first, which open here once made. Its Live Photos, looks and movie follow.",
+      queued: "This day is made once the ones before it are done. It opens here by itself once it is made.",
+      waits: "This day is made once the photos are sorted. It opens here by itself once it is made."});
     view.innerHTML = `<nav class="crumbs"><a href="#/trip/${esc(name)}">‹ ${esc(t.title)}</a></nav>
       <div class="start"><p class="eyebrow">${dated(date)}</p>
       <h1>${heads[now] || say("这一天还没做", "This day is not made yet")}</h1>
-      <p class="quiet">${now ? says[now] + say("，做好以后这里会自己打开。", ". It opens here by itself once it is made.")
+      <p class="quiet">${now ? says[now]
         : can ? say("选出这一天最好的照片，做成十几种封面、一组图和一段视频，每种样式各一套，挑一组发。",
           "Sycamo picks the day's best photos and makes a dozen or more covers, a carousel and a movie, one set in each look. Choose one and post it.")
           : say("参与这趟旅行的人做好这一天以后，就能在这里看。", "Once someone on this trip makes this day, you can see it here.")}</p>${now || !can ? ""
@@ -717,8 +728,22 @@ async function day(name, date) {
     track(t, wait);
     return;
   }
-  const [record, choice, originals] = await Promise.all([api(`trips/${name}/days/${date}/day.private.json`), api(`trips/${name}/days/${date}/choice`).catch(() => ({})),
-    can ? api(`trips/${name}/files`).catch(() => []) : []]);
+  // The caller's version is read apart. When it cannot be read, the page shows nothing that could be changed, so that
+  // nothing is saved over the version it could not read, until a try again reads it.
+  const [record, opening, originals] = await Promise.all([api(`trips/${name}/days/${date}/day.private.json`),
+    api(`trips/${name}/days/${date}/choice`).then(choice => ({choice}), failed => ({failed})), can ? api(`trips/${name}/files`).catch(() => []) : []]);
+  if (opening.failed) {
+    if (opening.failed.message === SIGNED_OUT) return;
+    const reason = esc(cause(opening.failed));
+    view.innerHTML = `<nav class="crumbs"><a href="#/trip/${esc(name)}">‹ ${esc(t.title)}</a></nav>
+      <div class="start"><p class="eyebrow">${dated(date)}</p><h1>${say("你的版本没打开", "Your version did not open")}</h1>
+      <p class="quiet">${say(`没读到你这一天的版本：${reason}。读到以前这里什么都不能改，免得存下的不是你要的。`,
+        `Your version of this day could not be read: ${reason} Nothing can be changed here until it is, so that nothing is saved over it.`)}</p>
+      <button id="reopen">${say("再试一次", "Try again")}</button></div>`;
+    document.getElementById("reopen").onclick = () => route();
+    return;
+  }
+  const {choice} = opening;
   const v = "?v=" + encodeURIComponent(record.made.finished);
   const base = `${ROOT}trips/${encodeURIComponent(name)}/days/${date}/`;
   const full = f => base + f + v, small = f => record.previews ? base + "small/" + f + v : full(f);
@@ -726,7 +751,10 @@ async function day(name, date) {
   // The share chooses pages by id, which a day made again keeps wherever a page stands, and shows them by file.
   const files = record.carousel.map(c => c.file), ids = record.carousel.map(c => page(record, c));
   const looks = record.looks || [{id: "original", name: "原图", name_en: "Original", files}];
-  const lives = record.carousel.filter(c => c.live && c.live.file).length;
+  // What the day leaves for later, which comes in here once the service has made it, and whether it is making it.
+  const left = () => record.later || [];
+  let following = Boolean((t.later || {})[date]);
+  const lives = () => record.carousel.filter(c => c.live && c.live.file).length;
   // What each page shows, by the SHA-256 of its photographs. A page of a day made before pages said so shows its
   // own photograph, and the food page its plates.
   const plates = ((record.food || {}).photos || []).map(p => p.sha256).filter(Boolean);
@@ -753,7 +781,8 @@ async function day(name, date) {
     Object.assign(state, fresh());
     state.exclude = new Set(choice.exclude || []);
     state.cover = coverOf("cover" in choice ? choice.cover : state.cover);
-    if (looks.some(l => l.id === choice.look)) state.look = choice.look;
+    // A look the day leaves for later stays chosen while the original shows in its place, so that no save drops it.
+    if (looks.some(l => l.id === choice.look) || (choice.look && left().includes("looks"))) state.look = choice.look;
     if (choice.order) state.order = placed(choice.order, ids);
     state.drop = new Set((choice.drop || []).filter(id => ids.includes(id)));
     away = (choice.drop || []).filter(id => !ids.includes(id));
@@ -770,7 +799,6 @@ async function day(name, date) {
   const slides = () => [...(state.cover && offered().some(p => p.file === state.cover) ? [state.cover] : []), ...visible().map(shown)];
   const reasons = {};
   for (const p of record.passed) reasons[p.reason] = (reasons[p.reason] || 0) + 1;
-  const video = record.video && record.video.file;
   // A city the day was given of its own, apart from the trip's, which the day's pages print when it has one.
   const city = record.city && record.city !== t.city ? record.city : "";
   const said = Object.fromEntries(record.picks.map(p => [p.number, p])), ro = can ? "" : " readonly";
@@ -796,9 +824,10 @@ async function day(name, date) {
         <div class="actions"><button id="zip"></button><button id="swap" class="light" hidden>${say("换一张", "Swap photo")}</button></div>
         <div class="acts"><button id="hide" class="small light">${say("隐藏这一页", "Hide this page")}</button><button id="exclude" class="small light">${say("不用这张照片", "Leave this photo out")}</button>
           <button id="withdraw" class="small light" hidden>${say("撤回原片", "Withdraw the original")}</button></div>
-        <div class="version"><span id="whose" title="${say("改动只存进你自己的版本，用作大家的版本以后，没有自己版本的人看到的就是它",
-          "Changes go into your own version only. Once you make it the group's version, it is what everyone without a version of their own sees.")}"></span>
+        <div class="version"><span id="whose" title="${say("封面、样式和页面的改动只存进你自己的版本，用作大家的版本以后，没有自己版本的人看到的就是它。换照片和改字改的是大家的这一天",
+          "Changes to the cover, look and pages go into your own version only. Once you make it the group's version, it is what everyone without a version of their own sees. Swapping a photo and changing the words change the day for everyone.")}"></span>
           <button id="publish" class="small light" hidden>${say("用作大家的版本", "Make it the group's version")}</button><button id="reset" class="small light" hidden>${say("还原", "Reset")}</button></div>
+        <div class="notice" id="trouble" role="alert" hidden><span></span><button class="small">${say("再试一次", "Try again")}</button></div>
         <p class="quiet note" id="note"></p></div>
       <div class="panel">
         <p class="eyebrow">${say(`${dotted(date)} ${weekday(date)} · ${record.picks.length} 张精选${record.food && record.food.photos.length ? ` · 美食 ${record.food.photos.length} 张` : ""}`,
@@ -811,10 +840,13 @@ async function day(name, date) {
               enterkeyhint="done" aria-label="${say("城市", "City")}"${ro}${unsaid(city)}></div>
           ${lines && (can || record.picks.some(p => p.caption)) ? `<details class="fold near"><summary>${say("每张照片写一句<small>印在它那一页上，不写就印地名或城市</small>",
             "A line for each photo<small>Printed on its page, or the place or city when left empty</small>")}</summary><div class="captions">${lines}</div></details>` : ""}
-          <button id="retitle" class="small" hidden>${say("保存文字，重做这一天", "Save the words and make the day again")}</button></div>
+          <p class="quiet" id="everyone" hidden>${say("文字是大家共用的：存下以后，一起旅行的人看到的都是新的，这一天也会为大家重做。",
+            "These words are shared: once saved, everyone on the trip sees them, and the day is made again for everyone.")}</p>
+          <button id="retitle" class="small" hidden>${say("为大家保存文字，重做这一天", "Save the words for everyone and make the day again")}</button></div>
         <div class="notice" id="remade"${doing(t, date) || stale(made, t) ? "" : " hidden"}>${doing(t, date) ? `<span>${stage(t, date) === "running" ? say("正在重做这一天", "Making this day again")
           : say("这一天排队重做", "This day is queued to be made again")}${say("，做好以后在这里换成新的。", ". The new one takes its place here once it is made.")}</span>`
           : stale(made, t) ? `<span>${stale(made, t)}</span>${waits(t) || !can ? "" : `<button id="redo" class="small">${say("重做这一天", "Make the day again")}</button>`}` : ""}</div>
+        <p class="quiet coming" id="coming" hidden></p>
         <h3>${say("封面", "Cover")}</h3><div class="strip" id="covers"></div>
         <h3>${say("样式", "Look")}</h3><div class="strip" id="looks"></div>
         <h3>${say("页面<small>点一下隐藏或放回，按住拖动换顺序</small>", "Pages<small>Tap to hide or bring back, hold and drag to reorder</small>")}</h3><div class="pages" id="pages"></div>
@@ -832,12 +864,12 @@ async function day(name, date) {
       </div>
     </section>
     <dialog class="sheet" id="swapper"><h2>${say("换一张", "Swap photo")}<small id="swapwhat"></small></h2>
-      <p class="quiet">${say("从这一天没选的照片里挑一张，换上以后重做这一天，要一两分钟。",
-        "Choose one of the photos the day did not pick. Swapping it in makes the day again, which takes a minute or two.")}</p>
+      <p class="quiet">${say("从这一天没选的照片里挑一张。换照片改的是大家的这一天，不只是你的版本：换上以后，这一天会为大家重做，一起旅行的人看到的都是新换的这张。",
+        "Choose one of the photos the day did not pick. A swap changes the day for everyone on the trip, not only your version: the day is made again for everyone.")}</p>
       <div class="passed" id="passed"></div>
-      <div class="row"><button id="swapgo" disabled>${say("换上这张", "Use this one")}</button><button id="swapno" class="light">${say("取消", "Cancel")}</button></div></dialog>`;
+      <div class="row"><button id="swapgo" disabled>${say("为大家换上这张", "Swap it for everyone")}</button><button id="swapno" class="light">${say("取消", "Cancel")}</button></div></dialog>`;
   const $ = id => document.getElementById(id);
-  const strip = $("slides"), note = $("note");
+  const strip = $("slides"), note = $("note"), troubled = $("trouble");
   const at = () => Math.round(strip.scrollLeft / Math.max(1, strip.clientWidth));
   let current = 0;
   const mark = () => {
@@ -857,12 +889,13 @@ async function day(name, date) {
     strip.scrollLeft = Math.max(0, i) * strip.clientWidth;
     mark();
     label();
-    note.textContent = !lives ? "" : state.look === "original" ? say(`原图里 ${lives} 张是实况照片，用 iPhone 上的梧桐记存进相册时会动。`,
-      lives === 1 ? "In Original, 1 photo is a Live Photo, which moves when saved to Photos with Sycamo on iPhone."
-        : `In Original, ${lives} photos are Live Photos, which move when saved to Photos with Sycamo on iPhone.`)
-      : say(`这个样式里 ${lives} 张也会做成实况照片，用 iPhone 上的梧桐记存进相册时会动。`,
-        lives === 1 ? "In this look, 1 page becomes a Live Photo too, which moves when saved to Photos with Sycamo on iPhone."
-          : `In this look, ${lives} pages become Live Photos too, which move when saved to Photos with Sycamo on iPhone.`);
+    const n = lives();
+    note.textContent = !n ? "" : look().id === "original" ? say(`原图里 ${n} 张是实况照片，用 iPhone 上的梧桐记存进相册时会动。`,
+      n === 1 ? "In Original, 1 photo is a Live Photo, which moves when saved to Photos with Sycamo on iPhone."
+        : `In Original, ${n} photos are Live Photos, which move when saved to Photos with Sycamo on iPhone.`)
+      : say(`这个样式里 ${n} 张也会做成实况照片，用 iPhone 上的梧桐记存进相册时会动。`,
+        n === 1 ? "In this look, 1 page becomes a Live Photo too, which moves when saved to Photos with Sycamo on iPhone."
+          : `In this look, ${n} pages become Live Photos too, which move when saved to Photos with Sycamo on iPhone.`);
     paintFilm();
   }
   // The share as one movie in a shape, when there is one: the one the service made of these pictures, which it keeps for
@@ -870,24 +903,25 @@ async function day(name, date) {
   // shows the same.
   let shape = localStorage.getItem("shape") === "9:16" ? "9:16" : "3:4";
   const same = (a, b) => a.length === b.length && a.every((f, k) => f === b[k]);
+  const own = () => [...(posters[0] ? [posters[0].file] : []), ...files];
   const movie = () => {
     const made = [...(record.movies || []), ...(record.reels && record.reels[shape] ? [{...record.reels[shape], shape}] : [])]
       .find(m => m.shape === shape && same(m.pictures, slides()));
     if (made) return made;
-    const own = [...(posters[0] ? [posters[0].file] : []), ...files];
-    return shape === "3:4" && video && same(slides(), own) ? record.video : null;
+    return shape === "3:4" && record.video && record.video.file && same(slides(), own()) ? record.video : null;
   };
   function paintFilm() {
-    const made = movie(), film = $("film");
+    // The share as the day made it waits for the day's own video while the service makes it, rather than asking for one.
+    const made = movie(), film = $("film"), coming = !made && following && left().includes("video") && shape === "3:4" && same(slides(), own());
     [...$("shapes").children].forEach(b => b.classList.toggle("on", b.dataset.shape === shape));
     $("filmnote").textContent = made ? say(`${Math.round(made.seconds)} 秒${made.sound ? "，带原声" : ""}`, `${Math.round(made.seconds)} s${made.sound ? ", with sound" : ""}`)
-      : say("按这一组的顺序和样式做", "Made in this carousel's order and look");
+      : coming ? say("这一天的视频还在做", "The day's movie is still being made") : say("按这一组的顺序和样式做", "Made in this carousel's order and look");
     film.classList.toggle("tall", shape === "9:16");
     if (made && film.getAttribute("src") !== full(made.file)) film.src = full(made.file);
     if (!made && film.hasAttribute("src")) { film.removeAttribute("src"); film.load(); }
     film.hidden = !made;
     $("filmgo").textContent = made ? say("下载视频", "Download the movie") : say("做成视频", "Make a movie");
-    $("filmgo").hidden = !made && !can;
+    $("filmgo").hidden = coming || (!made && !can);
   }
   const label = () => { $("zip").textContent = say(`下载这一组 · ${slides().length} 张`, `Download · ${many(slides().length, "picture")}`); };
   // A page of the share whose photograph may be swapped for one the day passed over: the one in view, when it shows a
@@ -907,12 +941,12 @@ async function day(name, date) {
       aria-pressed="${!marked(id)}" title="${out(id) ? say("用回这张照片", "Use this photo again") : state.drop.has(id) ? say("放回这一页", "Bring this page back") : say("隐藏这一页", "Hide this page")}"><img src="${esc(small(shown(id)))}" alt="" draggable="false">
       <b>${marked(id) || ++n}</b></button>`).join("");
   }
+  // The caller, keyed as the service keys their own version.
+  const caller = () => me && (me.person ? `person-${me.person}` : `device-${me.device}`);
   // Which version the share shows, and what can be done with it.
   function whose() {
-    // Made the group's by this caller, keyed as the service keys their own version, it reads as 你, and a name in
-    // Chinese takes no space before 定的.
-    const caller = me && (me.person ? `person-${me.person}` : `device-${me.device}`);
-    const by = group && (group.by && group.by === caller ? say("你", "you") : group.name || group.device);
+    // Made the group's by this caller, it reads as 你, and a name in Chinese takes no space before 定的.
+    const by = group && (group.by && group.by === caller() ? say("你", "you") : group.name || group.device);
     $("whose").textContent = version === "mine" ? say("你的版本", "Your version")
       : version === "group" ? say(`大家的版本${by ? `（${by}${/[\u3400-\u9fff]$/.test(by) ? "" : " "}定的）` : ""}`, `The group's version${by ? ` (set by ${by})` : ""}`)
       : say("自动选的", "Chosen automatically");
@@ -928,30 +962,98 @@ async function day(name, date) {
     paintPages();
     paintStage(keep);
   }
-  // Every change is saved into the caller's own version, never the group's. Each save waits for the one before, so
-  // that it names the revision that one returned. A save refused because another device of theirs saved their version
-  // since takes that version in place of this one, and says so.
-  let timer = null, saving = Promise.resolve(), asked = null;
-  const standing = () => ({cover: state.cover, look: state.look, order: state.order, drop: [...state.drop, ...away], exclude: [...state.exclude]});
+  // Every change of the cover, the look and the pages is saved into the caller's own version, never the group's. Each
+  // write of the version waits for the one before, so that it names the revision that one returned. A save refused
+  // because another device of theirs saved their version since takes that version in place of this one, and says so.
+  // A change the service has not taken stays on the stage, with a line that says so until it is saved and a way to try
+  // again, and nothing is made the group's or reset over it.
+  let timer = null, writing = Promise.resolve(), asked = null;
+  // The changes made on the page and how many of them the service holds, the last save whose answer never came, and
+  // whether the note tells of a change made for everyone, which a save of the caller's version leaves in place.
+  let changes = 0, stored = 0, lost = null, shared = false;
+  // The page a swap took out and the photograph it put in, which the version names in its place from then on, until
+  // the day made again with it opens.
+  let swapped = [];
+  const standing = () => {
+    const [out, taken] = swapped;
+    return {cover: state.cover, look: state.look, order: state.order.map(id => (id === out ? taken : id)),
+      drop: [...state.drop, ...away].filter(id => id !== taken), exclude: [...state.exclude]};
+  };
+  // Whether the service holds a version as it was given: its pages in the order given, and the rest in any order.
+  const sorted = list => [...(list || [])].sort().join();
+  const alike = (given, found) => given.cover === (found.cover ?? null) && given.look === found.look && given.order.join() === (found.order || []).join()
+    && sorted(given.drop) === sorted(found.drop) && sorted(given.exclude) === sorted(found.exclude);
   const opened = given => {
     revision = given.revision; version = given.version; group = given.group; publishes = Boolean(given.publishes);
     whose(); remaking(given.remaking);
   };
-  const theirs = async err => {
-    const found = err.status === 409 && await api(`trips/${name}/days/${date}/choice`).catch(() => null);
-    if (!found) { note.textContent = say("没存上：", "Not saved: ") + why(err); return; }
-    take(found); paint(true);
-    note.textContent = say("另一台设备刚存过你的这一组，这里换成了那边存的。", "Another device just saved your version, so this page now shows that one.");
+  const another = say("另一台设备刚存过你的这一组，这里换成了那边存的。", "Another device just saved your version, so this page now shows that one.");
+  // A write of the version once the writes before it are done, however they ended.
+  const queue = job => { const run = writing.then(job); writing = run.catch(() => {}); return run; };
+  // What the service has not taken, or has not said it took, stays said at the top of the window until it has, with a
+  // way to try again.
+  const fault = (text, again) => {
+    const [line, retry] = troubled.children;
+    line.textContent = text;
+    retry.disabled = false;
+    retry.onclick = () => { retry.disabled = true; again(); };
+    troubled.hidden = false;
   };
-  const store = given => (saving = saving.then(async () => {
+  const calm = () => { troubled.hidden = true; };
+  // One save of the caller's version, within a write: "saved" once the service holds it, "taken" when another device
+  // of theirs saved their version since and the stage took that one, else the error. A save that reached the service
+  // though no answer came back shows in the version opened on the next refusal, which the save then follows.
+  async function put(given, count) {
     try {
       opened(await send(`trips/${name}/days/${date}/choice`, "PUT", {...given, base: revision}));
-      if (!note.textContent) note.textContent = say("已存进你的版本，别人看到的还是大家的版本。", "Saved to your version. Everyone else still sees the group's version.");
-    } catch (err) { await theirs(err); }
-  }));
+      stored = Math.max(stored, count); lost = null;
+      return "saved";
+    } catch (err) {
+      if (err.message === SIGNED_OUT) return err;
+      if (!err.status || err.status >= 500) lost = given;
+      const found = err.status === 409 && await api(`trips/${name}/days/${date}/choice`).catch(() => null);
+      if (found && [given, lost].some(g => g && alike(g, found))) {
+        const ours = alike(given, found);
+        lost = null; opened(found);
+        if (!ours) return put(given, count);
+        stored = Math.max(stored, count);
+        return "saved";
+      }
+      if (!found) {
+        fault(err.status === 409 ? say("没存上：另一台设备刚存过你的版本，这里没能打开它。", "Not saved: another device has just saved your version, and it could not be opened here.")
+          : say(`没存上：${cause(err)}。你刚才的改动还在这里，存上以后才进你的版本。`, `Not saved: ${cause(err)} Your latest changes are still here, and go into your version once they are saved.`),
+        () => store(standing()));
+        return err;
+      }
+      take(found); stored = changes; lost = null;
+      paint(true); calm();
+      note.textContent = another;
+      return "taken";
+    }
+  }
+  const store = (given, count = changes) => queue(async () => {
+    const was = !troubled.hidden;
+    if (await put(given, count) !== "saved" || stored !== changes || timer) return;
+    calm();
+    if (!shared && (was || !note.textContent)) note.textContent = say("已存进你的版本，别人看到的还是大家的版本。", "Saved to your version. Everyone else still sees the group's version.");
+  });
   const save = () => {
+    changes++;
     clearTimeout(timer);
     timer = setTimeout(() => { timer = null; if (drag) save(); else store(standing()); }, 450);
+  };
+  // Within a write, the change waiting to be saved, or one the service has not taken, sent at once, and what it gave.
+  const flushed = async () => {
+    clearTimeout(timer); timer = null;
+    return stored === changes ? "saved" : put(standing(), changes);
+  };
+  // The caller's version as the service holds it, opened again after a publish or a reset that failed or whose answer
+  // never came: taken in place of the stage's when its revision moved, and else read for the group's version alone.
+  // Null when it could not be read.
+  const reopen = async () => {
+    const found = await api(`trips/${name}/days/${date}/choice`).catch(() => null);
+    if (found && found.revision !== revision) { take(found); stored = changes; paint(true); } else if (found) opened(found);
+    return found;
   };
   // The covers made again without the photographs left out, which the service makes once it is asked, come in when made.
   function remaking(job) {
@@ -983,24 +1085,60 @@ async function day(name, date) {
   $("dots").onclick = e => { if (e.target.dataset.i) go(+e.target.dataset.i); };
   $("prev").onclick = () => go(Math.max(0, at() - 1));
   $("next").onclick = () => go(Math.min(strip.children.length - 1, at() + 1));
-  // Back to the group's version, or to the day as it was made when the group has none, with its movie.
-  $("reset").onclick = async () => {
-    clearTimeout(timer); timer = null;
-    await saving;
+  // Back to the group's version, or to the day as it was made when the group has none, with its movie, once the
+  // service holds what the stage shows. A reset that failed, or whose answer never came, opens the version again.
+  const reset = () => queue(async () => {
+    const moved = say("没还原：另一台设备刚存过你的版本，先看看换上的这一组。", "Not reset: another device has just saved your version. Look over the one now shown first.");
+    const kept = await flushed();
+    if (kept !== "saved") return fault(kept === "taken" ? moved : say(`没还原：你刚才的改动还没存上（${cause(kept)}）。`, `Not reset, as your latest changes are not saved: ${cause(kept)}`), reset);
+    const back = found => {
+      calm();
+      note.textContent = found.version === "group" ? say("换回了大家的版本。", "Back to the group's version.") : say("还原成了这一天做好时的样子。", "Reset to the day as it was made.");
+    };
+    const was = revision;
     try {
       const found = await post(`trips/${name}/days/${date}/choice/reset`, {base: revision});
-      take(found); paint(false); opened(found);
-      note.textContent = found.version === "group" ? say("换回了大家的版本。", "Back to the group's version.") : say("还原成了这一天做好时的样子。", "Reset to the day as it was made.");
-    } catch (err) { await theirs(err); }
-  };
-  $("publish").onclick = async () => {
-    if (timer) { clearTimeout(timer); timer = null; store(standing()); }
-    await saving;
+      take(found); stored = changes; paint(false); opened(found);
+      back(found);
+    } catch (err) {
+      if (err.message === SIGNED_OUT) return;
+      const found = await reopen();
+      if (found && found.revision !== was && found.version !== "mine") return back(found);
+      if (found && found.revision !== was) note.textContent = another;
+      fault(found && found.revision !== was ? moved
+        : (found || err.status ? say("没还原：", "Not reset: ") : say("不确定还原了没有：", "Could not tell whether it was reset: ")) + cause(err), reset);
+    }
+  });
+  // The caller's version made the group's once the service holds what the stage shows, and said to be so only once the
+  // service says it is: a publish that failed, or whose answer never came, opens the version again to tell.
+  const publish = () => queue(async () => {
+    const moved = say("没用作大家的版本：另一台设备刚存过你的版本，先看看换上的这一组。",
+      "Not made the group's version: another device has just saved your version. Look over the one now shown first.");
+    const kept = await flushed();
+    if (kept !== "saved") {
+      return fault(kept === "taken" ? moved
+        : say(`没用作大家的版本：你刚才的改动还没存上（${cause(kept)}）。`, `Not made the group's version, as your latest changes are not saved: ${cause(kept)}`), publish);
+    }
+    const was = revision, before = (group && group.revision) || 0;
     try {
       opened(await post(`trips/${name}/days/${date}/choice/publish`, {revision}));
+      calm();
       note.textContent = say("已用作大家的版本，没有自己版本的人打开看到的就是这一组。", "This is now the group's version: everyone without a version of their own sees it.");
-    } catch (err) { note.textContent = say("没用上：", "Not made the group's version: ") + why(err); }
-  };
+    } catch (err) {
+      if (err.message === SIGNED_OUT) return;
+      const found = await reopen();
+      if (found && found.revision === was && found.group && found.group.by === caller() && (found.group.revision || 0) > before) {
+        calm();
+        note.textContent = say(`${cause(err)}，不过重新打开以后，服务上这一组已经是大家的版本。`, `${cause(err)} Opened again, the service holds this as the group's version.`);
+        return;
+      }
+      if (found && found.revision !== was) note.textContent = another;
+      fault(found && found.revision !== was ? moved : (found || err.status ? say("没用作大家的版本：", "Not made the group's version: ")
+        : say("不确定用作大家的版本了没有：", "Could not tell whether it is now the group's version: ")) + cause(err), publish);
+    }
+  });
+  $("reset").onclick = () => reset();
+  $("publish").onclick = () => publish();
   $("hide").onclick = () => {
     const id = inView();
     if (!id || visible().length < 2) return;
@@ -1076,22 +1214,25 @@ async function day(name, date) {
     $("swapgo").disabled = false;
   };
   $("swapno").onclick = () => swapper.close();
-  // The day is made again with these photographs as its picks, named by their SHA-256, and the share keeps its order
-  // and its pages left out, with the new photograph's page where the old one's stood.
+  // The day is made again for everyone with these photographs as its picks, named by their SHA-256, and the share
+  // keeps its order and its pages left out, with the new photograph's page where the old one's stood.
   $("swapgo").onclick = async () => {
     const out = swapper.dataset.page, taken = taking;
     swapper.close();
-    clearTimeout(timer);
     try {
       await post(`trips/${name}/days/${date}/story`, {picks: record.picks.map(p => p.sha256 === out ? taken : p.sha256), base: record.story});
-      const kept = standing();
-      await store({...kept, order: kept.order.map(id => (id === out ? taken : id)), drop: kept.drop.filter(id => id !== taken)});
-      sessionStorage.setItem(`at:${name}/${date}`, taken);
-      await build(name, date);
     } catch (err) {
       note.textContent = elsewhere(err) ? say("这一天刚在别处改过，没换成，等它重新做好后再换。", "This day was just changed elsewhere, so the photo was not swapped. Swap it once the day is made again.")
         : say("没换成：", "Not swapped: ") + why(err);
+      return;
     }
+    shared = true; swapped = [out, taken];
+    note.textContent = say("换上了，这一天正在为大家重做。", "Swapped for everyone. The day is being made again for everyone.");
+    clearTimeout(timer); timer = null;
+    const given = standing(), count = ++changes;
+    if (await queue(() => put(given, count)) === "saved" && stored === changes) calm();
+    sessionStorage.setItem(`at:${name}/${date}`, taken);
+    await build(name, date).catch(err => { note.textContent = say("换上了，但重做这一天时出了问题：", "Swapped for everyone, but something went wrong making the day again: ") + cause(err); });
   };
   $("zip").onclick = async () => {
     const button = $("zip"), list = slides();
@@ -1201,8 +1342,9 @@ async function day(name, date) {
 
   // The day's words: its title, its line in Latin letters, its city and a line for each photograph. Only the words
   // changed are sent, a photograph's line by its SHA-256, and the service writes them into the day's entry of the
-  // story, so a key the book also reads is left as it was.
-  const box = $("words"), retitle = $("retitle"), fields = [...box.querySelectorAll("[data-was]")];
+  // story, so a key the book also reads is left as it was. They are everyone's, which a line says beside the button
+  // that saves them.
+  const box = $("words"), retitle = $("retitle"), everyone = $("everyone"), fields = [...box.querySelectorAll("[data-was]")];
   const changed = () => fields.filter(f => f.value.trim() !== f.dataset.was);
   // Words a save could not keep, as the day changed elsewhere meanwhile, stay on this device under the day and come
   // back into their fields when it is opened again, until they are saved or typed back to the day's own.
@@ -1213,9 +1355,9 @@ async function day(name, date) {
     f.value = value;
     f.closest("details")?.setAttribute("open", "");
   }
-  retitle.hidden = !changed().length;
+  retitle.hidden = everyone.hidden = !changed().length;
   box.oninput = () => {
-    retitle.hidden = !changed().length;
+    retitle.hidden = everyone.hidden = !changed().length;
     if (retitle.hidden) sessionStorage.removeItem(draft);
   };
   box.onkeydown = e => {
@@ -1232,30 +1374,63 @@ async function day(name, date) {
     const said = Object.keys(lines).length ? {...told, captions: lines} : told;
     try {
       await post(`trips/${name}/days/${date}/story`, {...said, base: record.story});
-      sessionStorage.removeItem(draft);
-      await build(name, date);
     } catch (err) {
       if (elsewhere(err)) sessionStorage.setItem(draft, JSON.stringify(said));
       note.textContent = elsewhere(err) ? say("这一天刚在别处改过，你写的字还留着，等它重新做好后看一眼再存。",
         "This day was just changed elsewhere. Your words are kept here: look over them once the day is made again, then save.")
         : say("文字没存上：", "The words were not saved: ") + why(err);
       retitle.disabled = false;
+      return;
     }
+    sessionStorage.removeItem(draft);
+    shared = true;
+    note.textContent = say("文字存好了，这一天正在为大家重做。", "The words are saved for everyone. The day is being made again for everyone.");
+    await build(name, date).catch(err => { note.textContent = say("文字存好了，但重做这一天时出了问题：", "The words are saved for everyone, but something went wrong making the day again: ") + cause(err); });
   };
   if (can) $("again").onclick = () => build(name, date);
   const redo = $("redo");
   if (redo) redo.onclick = () => build(name, date);
+  // What the day leaves for later, said above the choices while the service makes it, or that it was not made.
+  function upcoming() {
+    const parts = following || !stale(made, t) ? left() : [], line = $("coming"), one = parts.length === 1 && parts[0] === "video";
+    line.hidden = !parts.length;
+    line.textContent = !parts.length ? "" : following
+      ? say(`${parted(parts)}还在做，做好就在这里出来。`, `${parted(parts)} ${one ? "is" : "are"} still being made, and ${one ? "comes" : "come"} in here once made.`)
+      : say(`${parted(parts)}没做成。${can ? "在“设置”里重做这一天，会再做一次。" : ""}`,
+        `${parted(parts)} could not be made.${can ? ` Make the day again under Settings to make ${one ? "it" : "them"}.` : ""}`);
+    paintFilm();
+  }
+  // What the day left for later comes in once it is made, and what is chosen on the page stays as it is.
+  async function arrive() {
+    const again = await api(`trips/${name}/days/${date}/day.private.json`).catch(() => null);
+    if (!strip.isConnected) return;
+    if (!again || again.made.finished !== record.made.finished) return upcoming();
+    if (drag) { setTimeout(arrive, 1000); return; }
+    const came = left().filter(p => !again.later.includes(p));
+    if (came.includes("live")) record.carousel.forEach((c, k) => { c.live = again.carousel[k].live; });
+    if (came.includes("looks")) looks.push(...again.looks.filter(l => !looks.some(m => m.id === l.id)));
+    if (came.includes("video")) record.video = again.video;
+    record.later = again.later;
+    if (came.length) paint(true);
+    upcoming();
+  }
   // A day the service makes again replaces this one only when asked, so nothing chosen or typed meanwhile is lost.
   const wait = later => {
     const again = later.days[date];
     if (again && again.made !== made.made && !doing(later, date)) {
+      following = false; $("coming").hidden = true;
       $("remade").hidden = false;
       $("remade").innerHTML = `<span>${say("这一天重新做好了。", "This day has been made again.")}</span><button id="fresh" class="small">${say("看新的", "See the new one")}</button>`;
       $("fresh").onclick = () => route();
-    } else track(later, wait);
+      return;
+    }
+    following = Boolean((later.later || {})[date]);
+    if (again && again.made === made.made && again.later.length < left().length) arrive(); else upcoming();
+    track(later, wait, date);
   };
-  track(t, wait);
+  track(t, wait, date);
   paint(false);
+  upcoming();
   remaking(choice.remaking);
   if (choice.recheck) note.textContent = say("之前存的页面对不上重做后的这一天，请再看一遍要哪几页。", "The pages saved before no longer match the day as made again. Check which pages you want.");
   else if (!retitle.hidden) note.textContent = say("上次没存上的字还在这里，看一眼再存。", "The words that were not saved last time are still here. Look over them, then save.");

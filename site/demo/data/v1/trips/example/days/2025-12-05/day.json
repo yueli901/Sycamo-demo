@@ -5,7 +5,7 @@
  "date": "2025-12-05",
  "previews": "small",
  "made": {
-  "finished": "2026-12-27T02:57:27+00:00"
+  "finished": "2026-12-27T14:45:41+00:00"
  },
  "posters": [
   {
@@ -584,5 +584,22 @@
    "seconds": 18.0,
    "sound": false
   }
- }
+ },
+ "movies": [
+  {
+   "file": "video/reel-3x4-9671e3b9.mp4",
+   "shape": "3:4",
+   "pictures": [
+    "posters/magazine.jpg",
+    "looks/magazine/01.jpg",
+    "looks/magazine/02.jpg",
+    "looks/magazine/03.jpg",
+    "looks/magazine/04.jpg",
+    "looks/magazine/05.jpg",
+    "looks/magazine/06.jpg"
+   ],
+   "seconds": 18.0,
+   "sound": false
+  }
+ ]
 }
