@@ -2,20 +2,37 @@
 const view = document.getElementById("view");
 // Where the service answers, unless the page names another place, as a static copy of the pages does.
 const ROOT = document.documentElement.dataset.root || "/v1/";
-const RULES = {lead: "主图", cover: "封面", featured: "精选", kept: "保留", posted: "投稿里有", chosen: "换上的", "best of the rest": "评分最高"};
-const REASONS = {
+// The pages' language, read as they open: the one a link asks for with ?lang=, else the one chosen on this browser
+// with the switch, else the first of Chinese and English the browser asks for, and English when it asks for neither.
+const LANGS = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ""];
+const CHOSEN_LANG = (() => { try { return localStorage.getItem("lang"); } catch { return null; } })();
+const EN = ([new URLSearchParams(location.search).get("lang"), CHOSEN_LANG].find(l => l === "en" || l === "zh")
+  || LANGS.map(l => String(l).toLowerCase().slice(0, 2)).find(l => l === "zh" || l === "en") || "en") === "en";
+const say = (zh, en) => (EN ? en : zh);
+// English dates as the browser's region writes them. A region whose English the browser does not know reads as the
+// English of Europe, which puts the day before the month as nearly every region does, rather than as American English.
+const REGION = LANGS.map(l => { try { return new Intl.Locale(l).region; } catch { return undefined; } }).find(Boolean);
+const LOCALE = !REGION ? "en" : new Intl.DateTimeFormat(`en-${REGION}`).resolvedOptions().locale === "en" ? "en-150" : `en-${REGION}`;
+const RULES = say({lead: "主图", cover: "封面", featured: "精选", kept: "保留", posted: "投稿里有", chosen: "换上的", "best of the rest": "评分最高"},
+  {lead: "Lead", cover: "Cover", featured: "Featured", kept: "Kept", posted: "In a post", chosen: "Swapped in", "best of the rest": "Highest score"});
+const REASONS = say({
   "looks like a chosen photograph": "和选中的照片太像", "its moment holds enough chosen photographs": "这个场景选够了",
   "the day is full": "这一天选满了", "its subject is not a traveller": "主角不是旅伴", "it shows food and no traveller": "只有食物，没有旅伴",
   "it shows things and no traveller": "只有物件，没有旅伴", "one shot with a chosen photograph": "和选中的是同一个镜头",
-  "the day lists its own picks": "这一天的照片是挑过的"};
+  "the day lists its own picks": "这一天的照片是挑过的"}, {
+  "looks like a chosen photograph": "too like a pick", "its moment holds enough chosen photographs": "enough from its moment",
+  "the day is full": "the day is full", "its subject is not a traveller": "its subject is not a traveller", "it shows food and no traveller": "food and no traveller",
+  "it shows things and no traveller": "things and no traveller", "one shot with a chosen photograph": "the same shot as a pick",
+  "the day lists its own picks": "the day's picks were chosen by hand"});
 const SKIPS = [
-  [/^needs (\d+) photographs, the day has (\d+)$/, "要 $1 张照片，这一天精选了 $2 张"],
-  [/^no photograph fits slot (\d+) without cutting a person$/, "第 $1 个照片位放不下不切到人的照片"],
-  [/^needs (\d+) named stops, the day has (\d+)$/, "要 $1 个有名字的停留点，这一天有 $2 个"],
-  [/^no photographs of different named stops fit the slots in the order they were taken$/, "找不到按拍摄先后、各在不同停留点的一组照片"],
-  [/^no photographs fit the slots in the order they were taken$/, "找不到按拍摄先后放得下的一组照片"],
-  [/^no photograph for slot (\d+) gives its camera's settings$/, "第 $1 个照片位找不到记下相机参数的照片"],
-  [/^the day has no words for (.+)$/, "这一天没有可印的字（$1）"]];
+  [/^needs (\d+) photographs, the day has (\d+)$/, say("要 $1 张照片，这一天精选了 $2 张", "needs $1 photos, the day has $2 picks")],
+  [/^no photograph fits slot (\d+) without cutting a person$/, say("第 $1 个照片位放不下不切到人的照片", "no photo fits slot $1 without cutting a person")],
+  [/^needs (\d+) named stops, the day has (\d+)$/, say("要 $1 个有名字的停留点，这一天有 $2 个", "needs $1 named stops, the day has $2")],
+  [/^no photographs of different named stops fit the slots in the order they were taken$/, say("找不到按拍摄先后、各在不同停留点的一组照片",
+    "no photos of different named stops fit the slots in the order taken")],
+  [/^no photographs fit the slots in the order they were taken$/, say("找不到按拍摄先后放得下的一组照片", "no photos fit the slots in the order taken")],
+  [/^no photograph for slot (\d+) gives its camera's settings$/, say("第 $1 个照片位找不到记下相机参数的照片", "no photo for slot $1 records its camera settings")],
+  [/^the day has no words for (.+)$/, say("这一天没有可印的字（$1）", "the day has no words to print for $1")]];
 const translate = (list, text) => {
   const found = list.find(([pattern]) => pattern.test(text));
   return found ? text.replace(...found) : text;
@@ -26,7 +43,69 @@ const FULL = [[/^the trip holds as many originals as it may, (\d+)$/, "这趟旅
   [/^the trip may hold ([\d.]+) GB of originals and this one goes past it$/, "这趟旅行最多放 $1 GB 原片，再传就超了"],
   [/^the service is short of room: try again later$/, "服务上的空间不够了，过一阵再传"],
   [/^this device has sent as many bytes as it was let send$/, "这台设备能发的都发完了"]];
-const SWITCHES = {travellers: ["认出旅伴", "按标过的脸认出谁是旅伴，下面几条都要用到"], held: ["放下路人和物件", "主角是路人、只拍了食物或物件的照片不进精选"],
+// The service's refusals, which the Chinese pages show as they come, as sentences for someone reading English.
+const PLAIN = [
+  [/^a viewer of the trip may look at it but not change it$/, "You can look at this trip but not change it."],
+  [/^only the trip's owner may do that$/, "Only the trip's organiser can do that."],
+  [/^only someone who may change the trip makes a version the group's$/, "Only the trip's organiser or a contributor can make a version the group's."],
+  [/^you have no version of your own to make the group's$/, "You have no version of your own to make the group's."],
+  [/^your version of this share was saved on another device since: open it again$/, "Your version was saved on another device in the meantime. Open the day again."],
+  [/^the day was made again since: open it again$/, "This day was made again in the meantime. Open it again."],
+  [/^the day's story changed since the version shown: open the day again once it is made again$/,
+    "This day was changed elsewhere in the meantime. Open it again once it is made again."],
+  [/^a photograph named is no longer in the trip: open the day again$/, "A photo is no longer in the trip. Open the day again."],
+  [/^a job is running on the trip, try again when it is done$/, "Something is being made for this trip. Try again when it is done."],
+  [/^a job of the trip is queued or running: try again when it is done$/, "Something is queued or being made for this trip. Try again when it is done."],
+  [/^too many codes that were not codes: try again in ten minutes$/, "Too many wrong codes. Try again in ten minutes."],
+  [/^the trip holds as many originals as it may, (\d+)$/, "This trip is full: it holds at most $1 originals."],
+  [/^the trip may hold ([\d.]+) GB of originals and this one goes past it$/, "This trip holds at most $1 GB of originals, and this one would go past it."],
+  [/^the service is short of room: try again later$/, "The service is short of space. Try again later."],
+  [/^this device has sent as many bytes as it was let send$/, "This device has sent all it may send."],
+  [/^this device may only send originals to one trip$/, "This device may only send originals to one trip."],
+  [/^an original is at most 2 GB$/, "An original can be at most 2 GB."],
+  [/^(.+) sent another file named (.+)$/, "$1 already sent another file named $2."],
+  [/^there is a trip of that name$/, "There is a trip with that short name already."],
+  [/^you have started as many trips as you may$/, "You have started as many trips as you can."],
+  [/^a trip is a-z, 0-9 and dashes, at most 40$/, "A short name has only a to z, 0 to 9 and dashes, at most 40."],
+  [/^the time zone is not an IANA zone such as Europe\/Lisbon$/, "Write the time zone as a region and a city, such as Europe/London."],
+  [/^members map short names to the names the book prints$/, "Write the travellers as short name=name, such as a=Sam, b=Alex."],
+  [/^the owner of a trip leaves it by removing it$/, "The organiser of a trip leaves it by deleting it."],
+  [/^no original of yours in the trip has that SHA-256$/, "That original is not yours, or it is no longer in the trip."],
+  [/^an original was withdrawn from the trip since this was made: it is being made again without it$/,
+    "An original was withdrawn from this trip, so this is being made again without it."],
+  [/^prepare the trip first$/i, "Sort the trip's photos first."],
+  [/^the trip has no photographs yet$/i, "The trip has no photos yet."],
+  [/^make the day first$/, "Make the day first."],
+  [/^not made yet$/, "This has not been made yet."],
+  [/^no such trip$/, "There is no such trip, or you are not in it."],
+  [/^no such person in the trip$/, "That person is no longer in this trip."],
+  [/^no such job$/, "This job is no longer on the service."],
+  [/^no trip of yours to send originals to by that name$/, "You have no trip by that name to send originals to."],
+  [/^a device is at most 31 letters, digits, dots, dashes or underscores$/, "A device name can be at most 31 letters, digits, dots, dashes or underscores."],
+  [/^a device is a letter or digit, then letters, digits, dots, dashes or underscores$/,
+    "A device name starts with a letter or digit, followed by letters, digits, dots, dashes or underscores."],
+  [/^frames holds the frames of the trip's clips and names no device$/, "The name frames is kept for the frames of the trip's videos. Choose another device name."],
+  [/^a file needs a plain name$/, "That file name cannot be used."],
+  [/^the body ended early$/, "The connection dropped before everything arrived. Try again."],
+  [/^the body does not match its SHA-256$/, "The file arrived damaged. Try again."],
+  [/^too large$/, "That is too large to send."],
+  [/^that token is not a device's$/, "That token is not right."],
+  [/^no such invite, or its time is up$/, "This invite is not valid, or it has expired."],
+  [/^no such code, or its time is up$/, "This code is not valid, or it has expired."],
+  [/^you have an account already: an invite to start trips is for someone new$/, "You have an account already. This invite is for someone new."],
+  [/^name is how the trips you join know you, at most 60 letters$/, "Your name can be at most 60 characters."],
+  [/^the service failed$/, "Something went wrong on the service."],
+  [/^the service stopped before the job finished$/, "The service stopped before this was done."],
+  [/^outside the private network$/, "This device is outside the service's private network."]];
+const plain = text => {
+  const said = String(text ?? ""), found = PLAIN.find(([pattern]) => pattern.test(said));
+  if (found) return said.replace(...found);
+  if (/^\d+$/.test(said)) return `The service answered ${said}.`;
+  return said.charAt(0).toUpperCase() + said.slice(1) + (/[.!?…]$/.test(said) ? "" : ".");
+};
+// Why something failed, as the service or the browser said it.
+const why = err => (EN ? plain(err.message) : err.message);
+const SWITCHES = say({travellers: ["认出旅伴", "按标过的脸认出谁是旅伴，下面几条都要用到"], held: ["放下路人和物件", "主角是路人、只拍了食物或物件的照片不进精选"],
   shot: ["同一镜头只留一张", "同样的旅伴十秒之内只留一张"], smile: ["看笑容", "旅伴笑得越开心，照片分越高"],
   lead: ["自动选主图", "挑一张旅伴都笑着的照片或一张空镜做海报主图"], food: ["美食页", "没进精选的食物照片拼成一张，放在组图最后，排叙事顺序时放在收尾那张之前"],
   visits: ["按到访切分", "模型目录里有地图数据时，按照片拍到的地方把停留点切成几段到访"],
@@ -35,7 +114,19 @@ const SWITCHES = {travellers: ["认出旅伴", "按标过的脸认出谁是旅�
   looks: ["样式", "组图在留白、拍立得、胶片等每种样式里各画一遍，挑一种发"],
   video: ["视频", "封面和组图按分享的顺序连成一段视频，实况照片和视频片段在自己的位置动起来，带原声"],
   motion: ["画面动起来", "视频里的静态照片缓缓推近旅途中反复出现的人，照片里没有这样的人就从中间拉远，前后两张交叠着淡入淡出"],
-  live: ["实况", "组图里有照片的图都做成实况照片，播放照片自己的动态部分，或者它在视频里的缓缓移动，别的样式在 iPhone 上存进相册时也做成实况"]};
+  live: ["实况", "组图里有照片的图都做成实况照片，播放照片自己的动态部分，或者它在视频里的缓缓移动，别的样式在 iPhone 上存进相册时也做成实况"]}, {
+  travellers: ["Know the travellers", "Tells who the travellers are by the faces marked. The rules below need it."],
+  held: ["Leave out strangers and things", "A photo whose subject is a stranger, or that shows only food or things, is not picked."],
+  shot: ["One photo per shot", "Keeps one photo of the same travellers within ten seconds."], smile: ["Look for smiles", "The happier the travellers look, the higher a photo scores."],
+  lead: ["Choose a lead photo", "Picks a photo where every traveller smiles, or a view with nobody in it, to lead the covers."],
+  food: ["Food page", "Food photos that were not picked go on one page at the end of the carousel, before the closing photo in story order."],
+  visits: ["Split stops into visits", "With map data in the model folder, splits each stop into visits by where its photos were taken."],
+  essay: ["Story order", "Experimental, off by default: the lead photo first, a view or dusk last, and each photo between unlike the one before."],
+  route: ["Route card", "After the first page, draws the day's stops, leaving out where you stay and around it."],
+  looks: ["Looks", "Draws the carousel in every look, such as White space, Instant and Film, to choose one to post."],
+  video: ["Movie", "Joins the cover and the carousel into one movie in the order shared, with Live Photos and videos moving in place, with their sound."],
+  motion: ["Motion", "In the movie, still photos slowly close in on the people who come back across the trip, or draw back from the middle when there are none, and fade into each other."],
+  live: ["Live Photos", "Makes each page with a photo a Live Photo that plays the photo's own motion, or its slow move from the movie. Other looks become Live Photos too when saved to Photos on iPhone."]});
 const ASKED = ["essay"];
 // The size of a picture of the share, in which a page of the carousel gives the place of its photograph.
 const PAGE = [1440, 1920];
@@ -43,20 +134,57 @@ const WEEK = "日一二三四五六";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 const weekday = d => "周" + WEEK[new Date(d + "T12:00:00").getDay()];
 const dotted = d => d.slice(5).replace("-", ".");
+// A day's date, which is a date of the calendar: read in English at its midnight in UTC, so that no zone moves it a day.
+const dated = d => (EN ? new Date(d + "T00:00:00Z").toLocaleDateString(LOCALE, {weekday: "short", day: "numeric", month: "short", timeZone: "UTC"})
+  : `${dotted(d)} ${weekday(d)}`);
 const sized = n => n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB";
-const dateOf = iso => { const d = new Date(iso); return `${d.getMonth() + 1}月${d.getDate()}日`; };
-const clock = iso => new Date(iso).toTimeString().slice(0, 5);
+const dateOf = iso => { const d = new Date(iso); return EN ? d.toLocaleDateString(LOCALE, {day: "numeric", month: "short"}).replace(" ", "\u00a0") : `${d.getMonth() + 1}月${d.getDate()}日`; };
+const clock = iso => (EN ? new Date(iso).toLocaleTimeString(LOCALE, {hour: "numeric", minute: "2-digit"}) : new Date(iso).toTimeString().slice(0, 5));
+// A count in English with its noun, one or more of it.
+const many = (n, one, more = one + "s") => `${n} ${n === 1 ? one : more}`;
+// The name of a look or a cover in the pages' language, the Chinese one where a day made before English names has none.
+const named = x => (EN && x.name_en) || x.name;
 // Who calls, as the service says: a device of a household, or with accounts a person, their device and what it may do.
 let me = null;
 const accounts = () => Boolean(me && me.person);
-const ROLE = {owner: "发起人", contributor: "参与者", viewer: "观看者"};
-const KIND = {browser: "浏览器", phone: "手机", computer: "电脑"};
+const ROLE = say({owner: "发起人", contributor: "参与者", viewer: "观看者"}, {owner: "Organiser", contributor: "Contributor", viewer: "Viewer"});
+const KIND = say({browser: "浏览器", phone: "手机", computer: "电脑"}, {browser: "Browser", phone: "Phone", computer: "Computer"});
 // A pairing code, ten of the capitals and digits that no one takes for one another.
 const PAIRED = /^[A-HJKMNP-Z2-9]{10}$/;
 
+// The page around the views in the pages' language, with the switch to the other one, which this browser remembers.
+// The title in English is the one the page names, as the demo does, else the product's name. The manifest in English
+// is also the one the page names, which only the service's page does, so that a copy of the pages keeps its own.
+(() => {
+  const page = document.documentElement, brand = document.querySelector(".brand img"), other = document.getElementById("lang");
+  page.lang = say("zh-CN", "en");
+  if (EN) {
+    document.title = page.dataset.titleEn || "Sycamo";
+    brand.src = brand.getAttribute("src").replace("wordmark-zh.svg", "wordmark-en.svg");
+    brand.alt = "Sycamo";
+    brand.width = 117;
+    const manifest = document.querySelector('link[rel="manifest"][data-en]'), opening = document.querySelector(".opening p");
+    if (manifest) manifest.href = manifest.dataset.en;
+    if (opening) opening.textContent = "Opening…";
+  }
+  other.textContent = say("English", "中文");
+  other.lang = say("en", "zh-CN");
+  other.hidden = false;
+  // A link's ?lang= is followed over what the browser remembers, so it changes with the switch, as it does where the
+  // browser remembers nothing.
+  other.onclick = () => {
+    const next = say("en", "zh"), at = new URL(location.href);
+    let kept = true;
+    try { localStorage.setItem("lang", next); } catch { kept = false; }
+    if (!kept || at.searchParams.has("lang")) { at.searchParams.set("lang", next); history.replaceState(null, "", at); }
+    location.reload();
+  };
+})();
+
+const SIGNED_OUT = say("需要登录", "Sign-in needed");
 async function api(path, options = {}) {
   const r = await fetch(ROOT + path, {credentials: "same-origin", ...options});
-  if (r.status === 401) { signIn(); throw new Error("需要登录"); }
+  if (r.status === 401) { signIn(); throw new Error(SIGNED_OUT); }
   const kind = r.headers.get("Content-Type") || "";
   const data = kind.startsWith("application/json") && r.status !== 204 ? await r.json() : null;
   if (!r.ok) throw Object.assign(new Error((data && data.error) || String(r.status)), {status: r.status});
@@ -68,20 +196,30 @@ const elsewhere = err => err.status === 409 && /^the day's story changed/.test(e
 const post = (path, body) => send(path, "POST", body);
 
 const enter = (path, body) => fetch(ROOT + path, {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+// What the service's settings tell anyone before they sign in: whether it keeps accounts, and its privacy notice.
+const service = () => fetch(ROOT + "service").then(r => (r.ok ? r.json() : {})).catch(() => ({}));
 // The privacy notice that the service's settings name, linked wherever someone comes in.
-async function notice() {
-  const r = await fetch(ROOT + "service").catch(() => null), s = r && r.ok ? await r.json().catch(() => ({})) : {}, box = document.getElementById("privacy");
-  if (box && /^https?:\/\//.test(s.privacy || "")) box.innerHTML = `这个服务怎样保存和使用你的数据，见<a href="${esc(s.privacy)}" target="_blank" rel="noopener">隐私说明</a>。`;
+function notice(s) {
+  const box = document.getElementById("privacy");
+  if (box && /^https?:\/\//.test(s.privacy || "")) box.innerHTML = say(`这个服务怎样保存和使用你的数据，见<a href="${esc(s.privacy)}" target="_blank" rel="noopener">隐私说明</a>。`,
+    `How this service keeps and uses your data is set out in its <a href="${esc(s.privacy)}" target="_blank" rel="noopener">privacy notice</a>.`);
 }
 
-// Signing in, by a pairing code that another device of the person made, by a device's token, or by an invite link pasted here.
-function signIn(said = "") {
+// Signing in, by a pairing code that another device of the person made, by a device's token, or by an invite link pasted
+// here. A household's service lets a device in by the token its command line gives, and one with accounts by an invite
+// or a pairing code, and its command line gives no token.
+async function signIn(said = "") {
   me = null;
   document.getElementById("who").textContent = "";
-  view.innerHTML = `<img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>登录</h1><p class="quiet">朋友发来的邀请链接，直接打开就能加入。已经有账号的话，在登录着的设备上点右上角你的名字，拿一个配对码填在这里。用自己的服务，就填 <code>sycamo serve 目录 --add-device 名字</code> 给出的口令。这台设备会记住你。</p>
-    <form class="box" id="in"><label>配对码或口令</label><input id="token" autocomplete="off" autocapitalize="characters" spellcheck="false">
-      <div class="row"><button>登录</button></div><p id="msg" class="quiet">${esc(said)}</p></form><p class="quiet" id="privacy"></p>`;
-  notice();
+  const s = await service();
+  view.innerHTML = `<img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${say("登录", "Sign in")}</h1><p class="quiet">${s.accounts === false
+      ? say("用自己的服务，就填 <code>sycamo serve 目录 --add-device 名字</code> 给出的口令。这台设备会记住你。",
+        "On the service's computer, <code>sycamo serve FOLDER --add-device NAME</code> gives a token for this device: enter it here. This device will remember you.")
+      : say("旅行的发起人发来邀请链接，直接打开就能加入。已经有账号的话，在已经登录的浏览器里点右上角你的名字，拿一个配对码填在这里。这台设备会记住你。",
+        "To join a trip, open the invite link its organiser sent you. If you have an account, select your name at the top right in a browser where you are signed in, get a pairing code and enter it here. This device will remember you.")}</p>
+    <form class="box" id="in"><label>${say("配对码或口令", "Pairing code or token")}</label><input id="token" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      <div class="row"><button>${say("登录", "Sign in")}</button></div><p id="msg" class="quiet">${esc(said)}</p></form><p class="quiet" id="privacy"></p>`;
+  notice(s);
   document.getElementById("in").onsubmit = async e => {
     e.preventDefault();
     const given = document.getElementById("token").value.trim(), msg = document.getElementById("msg");
@@ -94,8 +232,10 @@ function signIn(said = "") {
       const made = paired && r.ok ? await r.json() : null;
       if (made && made.token) r = await enter("session", {token: made.token});
       if (r.ok) return route();
-      msg.textContent = r.status === 429 ? "试错太多次了，十分钟以后再试" : paired ? "配对码不对，或者已经过了十分钟" : r.status === 401 ? "口令不对" : `没登录上（${r.status}）`;
-    } catch { msg.textContent = "连不上服务"; }
+      msg.textContent = r.status === 429 ? say("试错太多次了，十分钟以后再试", "Too many tries. Try again in ten minutes.")
+        : paired ? say("配对码不对，或者已经过了十分钟", "That pairing code is not right, or its ten minutes are up.")
+        : r.status === 401 ? say("口令不对", "That token is not right.") : say(`没登录上（${r.status}）`, `Could not sign in (${r.status}).`);
+    } catch { msg.textContent = say("连不上服务", "Cannot reach the service."); }
   };
 }
 
@@ -106,33 +246,38 @@ async function join(code) {
   const who = r && r.ok ? await r.json() : null, known = Boolean(who && who.person && (who.scope || "all") === "all");
   me = known ? who : null;
   document.getElementById("who").textContent = known ? who.name : "";
-  view.innerHTML = `<div class="start"><img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>你收到了一个邀请</h1>
-      <p class="quiet">${known ? `用 ${esc(who.name)} 的账号加入。` : "写下你的名字就能加入，一起旅行的人看到的是这个名字。这个浏览器会记住你。"}</p></div>
-    <form class="box centred" id="join">${known ? "" : `<label>你的名字</label><input name="name" maxlength="60" required autocomplete="nickname">`}
-      <div class="row"><button>加入</button></div><p id="msg" class="quiet"></p></form><p class="quiet centred" id="privacy"></p>`;
-  notice();
+  view.innerHTML = `<div class="start"><img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${say("你收到了一个邀请", "You have an invite")}</h1>
+      <p class="quiet">${known ? say(`用 ${esc(who.name)} 的账号加入。`, `Join as ${esc(who.name)}.`)
+        : say("写下你的名字就能加入，一起旅行的人看到的是这个名字。这个浏览器会记住你。", "Write your name to join. The people on the trip see this name. This browser will remember you.")}</p></div>
+    <form class="box centred" id="join">${known ? "" : `<label>${say("你的名字", "Your name")}</label><input name="name" maxlength="60" required autocomplete="nickname">`}
+      <div class="row"><button>${say("加入", "Join")}</button></div><p id="msg" class="quiet"></p></form><p class="quiet centred" id="privacy"></p>`;
+  service().then(notice);
   document.getElementById("join").onsubmit = async e => {
     e.preventDefault();
     const msg = document.getElementById("msg"), name = known ? undefined : String(new FormData(e.target).get("name")).trim();
     try {
       const r = await enter("join", {code, name, kind: "browser"}), made = await r.json().catch(() => ({}));
       if (r.ok) { history.replaceState(null, "", made.trip ? "#/trip/" + made.trip : "#/"); return route(); }
-      msg.textContent = ({404: "这个邀请不对，或者已经过期了，请邀请你的人再发一个。", 409: "你已经有账号了，这个邀请是给还没有账号的朋友的。",
-        429: "试错太多次了，十分钟以后再试。", 400: "名字最多 60 个字。"})[r.status] || made.error || String(r.status);
-    } catch { msg.textContent = "连不上服务"; }
+      msg.textContent = say({404: "这个邀请不对，或者已经过期了，请邀请你的人再发一个。", 409: "你已经有账号了，这个邀请是给还没有账号的朋友的。",
+        429: "试错太多次了，十分钟以后再试。", 400: "名字最多 60 个字。"}, {404: "This invite is not right, or it has expired. Ask the person who invited you for a new one.",
+        409: "You have an account already, and this invite is for a friend who has none yet.", 429: "Too many tries. Try again in ten minutes.",
+        400: "A name can be at most 60 characters."})[r.status] || (EN ? plain(made.error || r.status) : made.error || String(r.status));
+    } catch { msg.textContent = say("连不上服务", "Cannot reach the service."); }
   };
 }
 
 async function watch(job, then) {
   const bar = document.getElementById("job");
-  const names = {prepare: "整理照片", make: "做书", day: "做这一天", post: "收投稿", reel: "做视频", covers: "做封面"};
+  const names = say({prepare: "整理照片", make: "做书", day: "做这一天", post: "收投稿", reel: "做视频", covers: "做封面"},
+    {prepare: "Sorting photos", make: "The book", day: "This day", post: "Posts", reel: "The movie", covers: "Covers"});
+  const states = say({queued: "排队中", running: "进行中", done: "完成", failed: "没成功"}, {queued: "queued", running: "in progress", done: "done", failed: "failed"});
   bar.hidden = false;
   for (;;) {
     const j = await api("jobs/" + job.id);
-    bar.textContent = `${names[j.kind] || j.kind}：${({queued: "排队中", running: "进行中", done: "完成", failed: "没成功"})[j.state]}` +
+    bar.textContent = `${names[j.kind] || j.kind}${say("：", ": ")}${states[j.state]}` +
       (j.state === "running" && j.log ? " · " + j.log.trim().split("\n").pop().slice(0, 60) : "");
     if (j.state === "done" || j.state === "failed") {
-      if (j.state === "failed") bar.textContent += ` · ${j.error || "退出码 " + j.exit}`;
+      if (j.state === "failed") bar.textContent += ` · ${j.error ? (EN ? plain(j.error) : j.error) : say("退出码 ", "exit code ") + j.exit}`;
       setTimeout(() => { bar.hidden = true; }, j.state === "done" ? 2500 : 12000);
       if (then) then(j);
       return j;
@@ -158,18 +303,19 @@ async function trips() {
   }));
   // With accounts the service names each trip, and a person starts as many as the invite they came in by allows.
   const starts = !accounts() || list.filter(t => t.role === "owner").length < me.trips;
-  view.innerHTML = `<h1>旅行</h1><p class="quiet">每一天自动做好封面、组图和视频，挑一组发出去。</p>
+  view.innerHTML = `<h1>${say("旅行", "Trips")}</h1><p class="quiet">${say("每一天自动做好封面、组图和视频，挑一组发出去。", "Each day comes with its covers, carousel and movie made. Choose one and post it.")}</p>
     <div class="cards" style="margin-top:22px">${list.map((t, i) => `<a class="card" href="#/trip/${esc(t.trip)}">
-      ${faces[i] ? `<img class="picture" loading="lazy" src="${esc(faces[i])}" alt="">` : `<div class="picture empty">${t.prepared ? "还没做哪一天" : "还没整理"}</div>`}
-      <b>${esc(t.title)}</b><span>${esc(t.city)} · ${t.photos} 张照片${t.role === "viewer" ? " · 只能看" : ""}</span></a>`).join("")
-      || `<div class="none"><img src="mark.svg" alt="" width="66" height="38"><p class="quiet">${starts ? "还没有旅行。" : "朋友邀请你去的旅行会出现在这里。"}</p></div>`}</div>
-    ${starts ? `<details class="fold"><summary>新旅行</summary><form class="box" id="new">
-      ${accounts() ? "" : `<label>短名（小写字母、数字和横线，用在网址里）</label><input name="trip" placeholder="lisbon-2026" required pattern="[a-z0-9-]{1,40}">`}
-      <label>标题</label><input name="title" required><label>城市</label><input name="city" required>
-      <label>时区</label><input name="zone" value="${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}">
-      <label>旅伴（可不填，例如 a=小李, b=小王）</label><input name="members">
-      <div class="row"><button>建好</button></div><p id="msg" class="quiet"></p></form></details>`
-      : me.trips ? `<p class="quiet">你能建的 ${me.trips} 趟旅行都建好了。</p>` : ""}`;
+      ${faces[i] ? `<img class="picture" loading="lazy" src="${esc(faces[i])}" alt="">` : `<div class="picture empty">${t.prepared ? say("还没做哪一天", "No day made yet") : say("还没整理", "Not sorted yet")}</div>`}
+      <b>${esc(t.title)}</b><span>${esc(t.city)} · ${say(`${t.photos} 张照片`, many(t.photos, "photo"))}${t.role === "viewer" ? say(" · 只能看", " · View\u00a0only") : ""}</span></a>`).join("")
+      || `<div class="none"><img src="mark.svg" alt="" width="66" height="38"><p class="quiet">${starts ? say("还没有旅行。", "No trips yet.")
+        : say("朋友邀请你去的旅行会出现在这里。", "Trips your friends invite you to appear here.")}</p></div>`}</div>
+    ${starts ? `<details class="fold"><summary>${say("新旅行", "New trip")}</summary><form class="box" id="new">
+      ${accounts() ? "" : `<label>${say("短名（小写字母、数字和横线，用在网址里）", "Short name (small letters, digits and dashes, used in the address)")}</label><input name="trip" placeholder="lisbon-2026" required pattern="[a-z0-9-]{1,40}">`}
+      <label>${say("标题", "Title")}</label><input name="title" required><label>${say("城市", "City")}</label><input name="city" required>
+      <label>${say("时区", "Time zone")}</label><input name="zone" value="${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}">
+      <label>${say("旅伴（可不填，例如 a=小李, b=小王）", "Travellers (optional, such as a=Sam, b=Alex)")}</label><input name="members">
+      <div class="row"><button>${say("建好", "Create")}</button></div><p id="msg" class="quiet"></p></form></details>`
+      : me.trips ? `<p class="quiet">${say(`你能建的 ${me.trips} 趟旅行都建好了。`, me.trips === 1 ? "You have started the one trip you can." : `You have started all ${me.trips} trips you can.`)}</p>` : ""}`;
   if (!starts) return;
   document.getElementById("new").onsubmit = async e => {
     e.preventDefault();
@@ -181,7 +327,7 @@ async function trips() {
     try {
       const t = await post("trips", {trip: f.get("trip"), title: f.get("title"), city: f.get("city"), zone: f.get("zone") || null, members});
       location.hash = "#/trip/" + t.trip;
-    } catch (err) { document.getElementById("msg").textContent = err.message; }
+    } catch (err) { document.getElementById("msg").textContent = why(err); }
   };
 }
 
@@ -196,7 +342,7 @@ function sendFile(url, file, progress) {
       try { said = JSON.parse(said).error || said; } catch {}
       no(Object.assign(new Error(said), {status: x.status}));
     };
-    x.onerror = () => no(new Error("网络断了"));
+    x.onerror = () => no(new Error(say("网络断了", "The connection dropped.")));
     x.send(file);
   });
 }
@@ -212,7 +358,8 @@ async function upload(trip, files, deviceName, done) {
   const show = () => {
     const bytes = [...sent.values()].reduce((a, b) => a + b, 0);
     bar.style.width = (100 * bytes / total).toFixed(1) + "%";
-    msg.textContent = `已传 ${finished} / ${todo.length}${failed ? `，${failed} 张没传上` : ""}${files.length - todo.length ? `，${files.length - todo.length} 张已经在了` : ""}${full ? `。${full}` : ""}`;
+    msg.textContent = say(`已传 ${finished} / ${todo.length}${failed ? `，${failed} 张没传上` : ""}${files.length - todo.length ? `，${files.length - todo.length} 张已经在了` : ""}${full ? `。${full}` : ""}`,
+      `Sent ${finished} of ${todo.length}${failed ? `, ${failed} not sent` : ""}${files.length - todo.length ? `, ${files.length - todo.length} already there` : ""}${full ? `. ${full}` : ""}`);
   };
   async function worker() {
     while (next < todo.length) {
@@ -223,7 +370,7 @@ async function upload(trip, files, deviceName, done) {
       } catch (err) {
         failed++; console.warn(f.name, err);
         // An original refused for want of room leaves none for those after it.
-        if (err.status === 507 || err.status === 403) { full = translate(FULL, err.message); next = todo.length; }
+        if (err.status === 507 || err.status === 403) { full = EN ? plain(err.message) : translate(FULL, err.message); next = todo.length; }
       }
       show();
     }
@@ -235,7 +382,8 @@ async function upload(trip, files, deviceName, done) {
 }
 
 // What the service is doing to a day of a trip: making it, about to, or nothing.
-const doing = (t, date) => ({running: "正在做", queued: "排队中"})[(t.making || {})[date]] || "";
+const stage = (t, date) => (t.making || {})[date];
+const doing = (t, date) => ({running: say("正在做", "Making…"), queued: say("排队中", "Queued")})[stage(t, date)] || "";
 // Whether the prepare under way makes the days that wait once it is done.
 const waits = t => Boolean(t.preparing && t.prepare_makes_days);
 
@@ -243,20 +391,24 @@ const waits = t => Boolean(t.preparing && t.prepare_makes_days);
 function cards(name, t) {
   const days = t.dates.map(d => {
     const made = t.days[d], src = made && !t.withheld ? face(name, d, made) : "", now = doing(t, d);
-    const tag = now || (made && stale(made) ? (waits(t) ? "整理好就重做" : "要重做") : "");
+    const tag = now || (made && stale(made) ? (waits(t) ? say("整理好就重做", "Made again once sorted") : say("要重做", "Out of date")) : "");
     return `<a class="card" href="#/day/${esc(name)}/${d}">${src ? `<img class="picture" loading="lazy" src="${esc(src)}" alt="">`
-        : `<div class="picture empty">${now || (made && t.withheld ? "重新整理以后再看" : waits(t) ? "整理好就做" : t.role === "viewer" ? "还没做" : "点开做这一天")}</div>`}
-      <b><span class="date">${dotted(d)}</span> ${weekday(d)}</b><span>${made ? `${esc(made.title || `${made.picks} 张精选`)}${tag ? ` · <i class="tag">${tag}</i>` : ""}` : now || waits(t) ? "" : "还没做"}</span></a>`;
+        : `<div class="picture empty">${now || (made && t.withheld ? say("重新整理以后再看", "Back once sorted again") : waits(t) ? say("整理好就做", "Made once sorted")
+          : t.role === "viewer" ? say("还没做", "Not made yet") : say("点开做这一天", "Open to make this day"))}</div>`}
+      <b>${say(`<span class="date">${dotted(d)}</span> ${weekday(d)}`, `<span class="date">${dated(d)}</span>`)}</b><span>${made
+        ? `${esc(made.title || say(`${made.picks} 张精选`, many(made.picks, "pick")))}${tag ? ` · <i class="tag">${tag}</i>` : ""}` : now || waits(t) ? "" : say("还没做", "Not made yet")}</span></a>`;
   }).join("");
   return days ? `<div class="cards">${days}</div>`
-    : `<p class="quiet">${t.preparing ? "正在整理照片，整理好以后这里按天排出来。" : t.photos ? "整理照片以后，这里按天排出来。" : "先添加照片。"}</p>`;
+    : `<p class="quiet">${t.preparing ? say("正在整理照片，整理好以后这里按天排出来。", "Sorting the photos. Once they are sorted, the days appear here.")
+      : t.photos ? say("整理照片以后，这里按天排出来。", "Once the photos are sorted, the days appear here.") : say("先添加照片。", "Add photos first.")}</p>`;
 }
 
 // What the service is doing to a trip, in one line.
 function progress(t) {
   const making = Object.keys(t.making || {}).length;
-  if (t.preparing) return t.preparing === "queued" ? "整理照片排队中。" : `正在整理照片${t.prepare_makes_days ? "，整理好以后每一天会自己做出来" : ""}。`;
-  return making ? `正在做这趟旅行的 ${making} 天，做好一天就出来一天。` : "";
+  if (t.preparing) return t.preparing === "queued" ? say("整理照片排队中。", "Sorting the photos is queued.")
+    : say(`正在整理照片${t.prepare_makes_days ? "，整理好以后每一天会自己做出来" : ""}。`, `Sorting the photos${t.prepare_makes_days ? ". Each day is made by itself once they are sorted" : ""}.`);
+  return making ? say(`正在做这趟旅行的 ${making} 天，做好一天就出来一天。`, `Making ${many(making, "day")} of this trip. Each appears as soon as it is made.`) : "";
 }
 
 let ticking;
@@ -272,18 +424,22 @@ function track(t, then) {
 }
 
 // The photograph a file belongs to, as the engine reads a roll: the stem of the original, in any case, which an edit
-// gives by the rule of its name, IMG_E1234 for IMG_1234 and name_E for name, and a Live Photo's movie shares.
+// gives by the rule of its name, IMG_Ennnn for IMG_nnnn and name_E for name, and a Live Photo's movie shares.
 const family = name => {
   const stem = name.replace(/\.[^.]*$/, ""), apple = stem.match(/^(.*_)E(\d+)(?:~\d{8}T\d{6})?$/), other = stem.match(/^(.+)_E(?:~\d{8}T\d{6})?$/);
   return (apple ? apple[1] + apple[2] : other ? other[1] : stem).toLowerCase();
 };
 // What a trip says while an original withdrawn from it may still show in what it made, until a prepare ends well.
-const held = t => !t.withheld || !t.prepared ? "" : t.preparing ? "撤回了原片，正在不带它重新整理。整理好以前，做好的几天和整本书先不打开。"
-  : "撤回了原片，要再整理一次。整理好以前，做好的几天和整本书先不打开。";
-const BOOK = {"album.pdf": "画册 PDF", "spreads.pdf": "跨页 PDF", "review.html": "选片和改动", "adjustments.html": "调色前后"};
+const held = t => !t.withheld || !t.prepared ? "" : t.preparing
+  ? say("撤回了原片，正在不带它重新整理。整理好以前，做好的几天和整本书先不打开。",
+    "An original was withdrawn, and the photos are being sorted again without it. Until then, the days made and the book stay closed.")
+  : say("撤回了原片，要再整理一次。整理好以前，做好的几天和整本书先不打开。",
+    "An original was withdrawn, so the photos need sorting again. Until then, the days made and the book stay closed.");
+const BOOK = say({"album.pdf": "画册 PDF", "spreads.pdf": "跨页 PDF", "review.html": "选片和改动", "adjustments.html": "调色前后"},
+  {"album.pdf": "Album PDF", "spreads.pdf": "Spreads PDF", "review.html": "Picks and changes", "adjustments.html": "Colour before and after"});
 const books = (name, t) => t.withheld ? "" : t.book.map(f => `<a href="${ROOT}trips/${esc(name)}/book/${f}" target="_blank">${BOOK[f]}</a>`).join(" · ");
-const invitesTable = list => list.length ? `<h3>还没用完的邀请</h3><table>${list.map(i => `<tr><td>${ROLE[i.role] || esc(i.role)}</td>
-  <td>还能用 ${i.left} 次，${dateOf(i.until)}以前有效</td><td><button class="small light" data-uninvite="${esc(i.id)}">收回</button></td></tr>`).join("")}</table>` : "";
+const invitesTable = list => list.length ? `<h3>${say("还没用完的邀请", "Invites still open")}</h3><table>${list.map(i => `<tr><td>${ROLE[i.role] || esc(i.role)}</td>
+  <td>${say(`还能用 ${i.left} 次，${dateOf(i.until)}以前有效`, `${many(i.left, "use")} left, valid until ${dateOf(i.until)}`)}</td><td><button class="small light" data-uninvite="${esc(i.id)}">${say("收回", "Cancel")}</button></td></tr>`).join("")}</table>` : "";
 
 // What a field holds, copied by the clipboard where the page may use it, else as the browser copies what is selected.
 async function copy(field, button) {
@@ -291,8 +447,8 @@ async function copy(field, button) {
   try {
     if (navigator.clipboard && isSecureContext) await navigator.clipboard.writeText(field.value);
     else { field.select(); if (!document.execCommand("copy")) throw new Error("no copy"); }
-    button.textContent = "已复制";
-  } catch { field.select(); button.textContent = "已选好，按复制键"; }
+    button.textContent = say("已复制", "Copied");
+  } catch { field.select(); button.textContent = say("已选好，按复制键", "Selected: now copy it"); }
   setTimeout(() => { button.textContent = was; }, 1800);
 }
 
@@ -303,33 +459,40 @@ async function trip(name) {
   const role = t.role || "owner", adds = role !== "viewer", owns = role === "owner";
   const [people, invites] = accounts() ? await Promise.all([api(`trips/${name}/people`), owns ? api(`trips/${name}/invites`) : []]) : [[], []];
   const names = Object.fromEntries(people.map(p => [p.person, p.name]));
-  // A roll of originals, which with accounts the service names by the id of the person whose device sent it.
-  const roll = d => !accounts() || d[8] !== "." ? d : `${names[d.slice(0, 8)] || "离开了的人"}的 ${d.slice(9)}`;
-  const counts = now => `${esc(now.city)} · ${now.photos} 张照片${Object.keys(now.devices).length ? "（" + Object.entries(now.devices).map(([d, n]) => esc(roll(d)) + " " + n).join("，") + "）" : ""}`;
+  // A roll of originals, which with accounts the service names by the id of the person whose device sent it. A name
+  // in Chinese takes no space before 的, as before 定的.
+  const roll = d => {
+    if (!accounts() || d[8] !== ".") return d;
+    const who = names[d.slice(0, 8)];
+    return who ? say(`${who}${/[\u3400-\u9fff]$/.test(who) ? "" : " "}的 ${d.slice(9)}`, `${who}'s ${d.slice(9)}`)
+      : say(`离开了的人的 ${d.slice(9)}`, `${d.slice(9)} of someone who left`);
+  };
+  const counts = now => `${esc(now.city)} · ${say(`${now.photos} 张照片`, many(now.photos, "photo"))}${Object.keys(now.devices).length
+    ? say("（", " (") + Object.entries(now.devices).map(([d, n]) => esc(roll(d)) + " " + n).join(say("，", ", ")) + say("）", ")") : ""}`;
   const deviceName = localStorage.getItem("device:" + name) || "";
-  view.innerHTML = `<nav class="crumbs"><a href="#/">‹ 旅行</a></nav><h1>${esc(t.title)}</h1>
+  view.innerHTML = `<nav class="crumbs"><a href="#/">${say("‹ 旅行", "‹ Trips")}</a></nav><h1>${esc(t.title)}</h1>
     <p class="quiet" id="counts">${counts(t)}</p>
     <div class="notice" id="held"${held(t) ? "" : " hidden"}>${held(t)}</div>
-    ${adds ? `<div class="row"><label class="button" for="files">添加照片</label><input id="files" type="file" multiple accept="image/*,video/*,.heic,.heif,.mov,.aae" hidden>
-      <button id="prepare" class="light">${t.prepared ? "重新整理" : "整理照片"}</button></div>
+    ${adds ? `<div class="row"><label class="button" for="files">${say("添加照片", "Add photos")}</label><input id="files" type="file" multiple accept="image/*,video/*,.heic,.heif,.mov,.aae" hidden>
+      <button id="prepare" class="light">${t.prepared ? say("重新整理", "Sort again") : say("整理照片", "Sort photos")}</button></div>
     <div id="upbox" hidden><div class="bar"><i id="up"></i></div><p id="upmsg" class="quiet"></p></div>` : ""}
     <p class="quiet progress" id="progress">${progress(t)}</p>
-    <h2>每一天</h2><div id="days">${cards(name, t)}</div>
-    ${accounts() ? `<details class="fold" id="people"><summary>${owns ? "一起的人和邀请" : "一起的人"}<small>${people.length} 位</small></summary>
-      <table>${people.map(p => `<tr><td>${esc(p.name)}${p.you ? "（你）" : ""}</td><td>${ROLE[p.role] || esc(p.role)}</td><td>${p.role !== "owner" && (owns || p.you)
-        ? `<button class="small light" data-out="${esc(p.person)}">${p.you ? "离开这趟旅行" : "移出"}</button>` : ""}</td></tr>`).join("")}</table>
-      ${owns ? `<h3>邀请朋友</h3><form class="box" id="invite"><label>请朋友来做</label><select name="role">
-          <option value="contributor">参与者，能加照片、整理照片、改每一天的字</option><option value="viewer">观看者，能看每一天，下载组图和视频</option></select>
-        <div class="row numbers"><label>链接能用几次</label><input name="uses" type="number" min="1" max="20" value="1">
-          <label>几天内有效</label><input name="days" type="number" min="1" max="30" value="7"></div>
-        <div class="row"><button>生成邀请链接</button></div><div id="invited"></div></form>
+    <h2>${say("每一天", "Days")}</h2><div id="days">${cards(name, t)}</div>
+    ${accounts() ? `<details class="fold" id="people"><summary>${owns ? say("一起的人和邀请", "People and invites") : say("一起的人", "People")}<small>${say(`${people.length} 位`, many(people.length, "person", "people"))}</small></summary>
+      <table>${people.map(p => `<tr><td>${esc(p.name)}${p.you ? say("（你）", " (you)") : ""}</td><td>${ROLE[p.role] || esc(p.role)}</td><td>${p.role !== "owner" && (owns || p.you)
+        ? `<button class="small light" data-out="${esc(p.person)}">${p.you ? say("离开这趟旅行", "Leave this trip") : say("移出", "Remove")}</button>` : ""}</td></tr>`).join("")}</table>
+      ${owns ? `<h3>${say("邀请朋友", "Invite friends")}</h3><form class="box" id="invite"><label>${say("请朋友来做", "Invite them as")}</label><select name="role">
+          <option value="contributor">${say("参与者，能加照片、整理照片、改每一天的字", "Contributor: adds photos and words")}</option><option value="viewer">${say("观看者，能看每一天，下载组图和视频", "Viewer: sees and downloads")}</option></select>
+        <div class="row numbers"><label>${say("链接能用几次", "Uses")}</label><input name="uses" type="number" min="1" max="20" value="1">
+          <label>${say("几天内有效", "Days")}</label><input name="days" type="number" min="1" max="30" value="7"></div>
+        <div class="row"><button>${say("生成邀请链接", "Make an invite link")}</button></div><div id="invited"></div></form>
         <div id="invites">${invitesTable(invites)}</div>` : ""}</details>` : ""}
-    ${adds ? `<details class="fold" id="originals"><summary>原片<small>${owns ? "撤回其中任何一张" : "撤回你发的"}</small></summary><div id="sent"></div></details>` : ""}
-    ${adds || t.book.length ? `<details class="fold"><summary>${adds ? "设置和整本书" : "整本书"}</summary>
-      ${adds ? `<label>这台设备的名字（相机、手机甲……，同一台设备一直用同一个名字）</label><input id="device" value="${esc(deviceName)}" placeholder="camera">` : ""}
-      <div class="row">${owns ? `<button id="make" class="light"${t.prepared && !t.withheld ? "" : " disabled"}>做整本书</button>` : ""}<span id="book">${books(name, t)}</span></div>
-      ${adds && t.jobs.length ? `<table><tr><th>最近的任务</th><th>结果</th><th>用时</th></tr>${t.jobs.map(j => `<tr><td>${esc(j.kind)} ${esc(j.options && j.options.date || "")}</td><td>${esc(j.state)}${j.exit ? " · " + j.exit : ""}</td><td>${j.seconds ? j.seconds + " 秒" : ""}</td></tr>`).join("")}</table>` : ""}
-      ${owns ? `<div class="row"><button id="drop" class="light danger">删除这趟旅行</button></div>` : ""}
+    ${adds ? `<details class="fold" id="originals"><summary>${say("原片", "Originals")}<small>${owns ? say("撤回其中任何一张", "Withdraw any of them") : say("撤回你发的", "Withdraw the ones you sent")}</small></summary><div id="sent"></div></details>` : ""}
+    ${adds || t.book.length ? `<details class="fold"><summary>${adds ? say("设置和整本书", "Settings and the book") : say("整本书", "The book")}</summary>
+      ${adds ? `<label>${say("这台设备的名字（相机、手机甲……，同一台设备一直用同一个名字）", "This device's name (camera, phone-a…, the same name for the same device every time)")}</label><input id="device" value="${esc(deviceName)}" placeholder="camera">` : ""}
+      <div class="row">${owns ? `<button id="make" class="light"${t.prepared && !t.withheld ? "" : " disabled"}>${say("做整本书", "Make the book")}</button>` : ""}<span id="book">${books(name, t)}</span></div>
+      ${adds && t.jobs.length ? `<table><tr><th>${say("最近的任务", "Recent jobs")}</th><th>${say("结果", "Result")}</th><th>${say("用时", "Time")}</th></tr>${t.jobs.map(j => `<tr><td>${esc(j.kind)} ${esc(j.options && j.options.date || "")}</td><td>${esc(j.state)}${j.exit ? " · " + j.exit : ""}</td><td>${j.seconds ? j.seconds + say(" 秒", " s") : ""}</td></tr>`).join("")}</table>` : ""}
+      ${owns ? `<div class="row"><button id="drop" class="light danger">${say("删除这趟旅行", "Delete this trip")}</button></div>` : ""}
     </details>` : ""}`;
   const $ = id => document.getElementById(id);
   const update = now => {
@@ -348,17 +511,21 @@ async function trip(name) {
     $("files").onchange = e => {
       let d = deviceInput.value.trim();
       if (!d) {
-        d = (prompt("这些照片来自哪台设备？例如 camera、phone-a。以后这台设备一直用这个名字。", matchMedia("(pointer: coarse)").matches ? "phone" : "camera") || "").trim();
+        d = (prompt(say("这些照片来自哪台设备？例如 camera、phone-a。以后这台设备一直用这个名字。",
+          "Which device are these photos from? For example camera or phone-a. Use this name for this device from now on."), matchMedia("(pointer: coarse)").matches ? "phone" : "camera") || "").trim();
         if (!d) return;
         deviceInput.value = d; localStorage.setItem("device:" + name, d);
       }
       // With accounts the service puts the person's id before the name, and the two keep within forty letters.
       const most = accounts() ? 31 : 40;
-      if (!new RegExp(`^[A-Za-z0-9][A-Za-z0-9._-]{0,${most - 1}}$`).test(d)) { alert(`设备名只用字母、数字、点、横线和下划线，最多 ${most} 个`); return; }
+      if (!new RegExp(`^[A-Za-z0-9][A-Za-z0-9._-]{0,${most - 1}}$`).test(d)) {
+        alert(say(`设备名只用字母、数字、点、横线和下划线，最多 ${most} 个`, `A device's name has only letters, digits, dots, dashes and underscores, at most ${most}.`));
+        return;
+      }
       $("upbox").hidden = false;
       // Photographs sent are sorted at once, and the service then makes each day that waits.
       upload(name, e.target.files, d, async sent => {
-        if (sent) await post(`trips/${name}/prepare`).catch(err => { $("upmsg").textContent += `，没能整理：${err.message}`; });
+        if (sent) await post(`trips/${name}/prepare`).catch(err => { $("upmsg").textContent += say(`，没能整理：${err.message}`, `. Could not sort them: ${why(err)}`); });
         route();
       });
     };
@@ -370,31 +537,36 @@ async function trip(name) {
       const files = (await api(`trips/${name}/files`)).filter(f => owns || f.person === me.person), rolls = {};
       for (const f of files) ((rolls[f.device] ||= {})[family(f.name)] ||= []).push(f);
       sent.innerHTML = Object.entries(rolls).map(([d, photos]) => `<details class="fold near" data-roll="${esc(d)}"${open.has(d) ? " open" : ""}>
-        <summary>${esc(roll(d))}<small>${Object.keys(photos).length} 张</small></summary><table>${Object.values(photos).map(fs => `<tr>
+        <summary>${esc(roll(d))}<small>${say(`${Object.keys(photos).length} 张`, many(Object.keys(photos).length, "photo"))}</small></summary><table>${Object.values(photos).map(fs => `<tr>
           <td>${fs.map(f => esc(f.name)).join("<br>")}</td><td>${sized(fs.reduce((a, f) => a + f.size, 0))}</td>
-          <td><button class="small light" data-sha="${esc(fs[0].sha256)}" data-names="${esc(fs.map(f => f.name).join("、"))}">撤回</button></td></tr>`).join("")}</table></details>`).join("")
-        || `<p class="quiet">${owns ? "这趟旅行还没有原片。" : "你还没有发原片到这趟旅行。"}</p>`;
+          <td><button class="small light" data-sha="${esc(fs[0].sha256)}" data-names="${esc(fs.map(f => f.name).join(say("、", ", ")))}">${say("撤回", "Withdraw")}</button></td></tr>`).join("")}</table></details>`).join("")
+        || `<p class="quiet">${owns ? say("这趟旅行还没有原片。", "This trip has no originals yet.") : say("你还没有发原片到这趟旅行。", "You have not sent this trip any originals yet.")}</p>`;
     };
-    originals.ontoggle = () => { if (originals.open) list().catch(err => { sent.textContent = "没读到原片：" + err.message; }); };
+    originals.ontoggle = () => { if (originals.open) list().catch(err => { sent.textContent = say("没读到原片：", "Could not read the originals: ") + why(err); }); };
     sent.onclick = async e => {
       const button = e.target.closest("[data-sha]");
-      if (!button || !confirm(`撤回 ${button.dataset.names}？撤回以后就删掉了，用到它的几天和整本书会不带它重新做。`)) return;
+      if (!button || !confirm(say(`撤回 ${button.dataset.names}？撤回以后就删掉了，用到它的几天和整本书会不带它重新做。`,
+        `Withdraw ${button.dataset.names}? It is deleted, and the days and the book that use it are made again without it.`))) return;
       button.disabled = true;
       try {
         await post(`trips/${name}/files/${button.dataset.sha}/remove`);
         await list();
         update(await api("trips/" + name));
-      } catch (err) { button.disabled = false; alert("没撤回：" + err.message); }
+      } catch (err) { button.disabled = false; alert(say("没撤回：", "Not withdrawn: ") + why(err)); }
     };
   }
   if (owns) {
     $("make").onclick = async () => watch(await post(`trips/${name}/make`), () => route());
     $("drop").onclick = async () => {
-      const typed = prompt(`删除以后，这趟旅行的原片、做好的每一天和整本书都没有了，找不回来。确定要删，就输入它的标题“${t.title}”。`);
+      const typed = prompt(say(`删除以后，这趟旅行的原片、做好的每一天和整本书都没有了，找不回来。确定要删，就输入它的标题“${t.title}”。`,
+        `Deleting this trip deletes its originals, every day made and the book, for good. To delete it, type its title, “${t.title}”.`));
       if (typed === null) return;
-      if (typed.trim() !== t.title.trim()) return alert("标题对不上，没有删。");
+      if (typed.trim() !== t.title.trim()) return alert(say("标题对不上，没有删。", "The title does not match, so nothing was deleted."));
       try { await post(`trips/${name}/remove`); location.hash = "#/"; }
-      catch (err) { alert(err.status === 409 ? "这趟旅行还有任务在排队或进行中，做完以后再删。" : "没删掉：" + err.message); }
+      catch (err) {
+        alert(err.status === 409 ? say("这趟旅行还有任务在排队或进行中，做完以后再删。", "Something is queued or being made for this trip. Delete it once that is done.")
+          : say("没删掉：", "Not deleted: ") + why(err));
+      }
     };
   }
   if (accounts()) {
@@ -403,15 +575,17 @@ async function trip(name) {
       if (back) {
         back.disabled = true;
         try { await post(`trips/${name}/invites/${back.dataset.uninvite}/remove`); back.closest("tr").remove(); }
-        catch (err) { back.disabled = false; alert("没收回：" + err.message); }
+        catch (err) { back.disabled = false; alert(say("没收回：", "Not cancelled: ") + why(err)); }
         return;
       }
       const p = out && people.find(x => x.person === out.dataset.out);
-      if (!p || !confirm(p.you ? "离开以后就看不到这趟旅行了。你发的原片还留在里面，想一起带走的话先在“原片”里撤回。" : `把 ${p.name} 移出这趟旅行？${p.name} 发的原片还留着。`)) return;
+      if (!p || !confirm(p.you ? say("离开以后就看不到这趟旅行了。你发的原片还留在里面，想一起带走的话先在“原片”里撤回。",
+        "Once you leave, you no longer see this trip. The originals you sent stay in it: to take them with you, withdraw them under Originals first.")
+        : say(`把 ${p.name} 移出这趟旅行？${p.name} 发的原片还留着。`, `Remove ${p.name} from this trip? The originals ${p.name} sent stay.`))) return;
       try {
         await post(`trips/${name}/people/${encodeURIComponent(p.person)}/remove`);
         if (p.you) location.hash = "#/"; else route();
-      } catch (err) { alert("没成：" + err.message); }
+      } catch (err) { alert(say("没成：", "That did not work: ") + why(err)); }
     };
     if (owns) $("invite").onsubmit = async e => {
       e.preventDefault();
@@ -420,27 +594,31 @@ async function trip(name) {
         const made = await post(`trips/${name}/invites`, {role: f.get("role"), uses: +f.get("uses"), days: +f.get("days")});
         // The service gives the link at the address its settings name, which friends outside its private network reach.
         const link = made.link || location.origin + location.pathname + "#/join/" + made.code;
-        box.innerHTML = `<p class="quiet">把这个链接发给朋友。它${made.uses > 1 ? `能用 ${made.uses} 次` : "只能用一次"}，${dateOf(made.until)}以前有效，只在这里出现这一次。</p>
-          <div class="row"><input class="link" id="link" readonly value="${esc(link)}"><button type="button" class="small" id="copy">复制</button>
-          ${navigator.share ? `<button type="button" class="small light" id="share">发给朋友</button>` : ""}</div>`;
+        box.innerHTML = `<p class="quiet">${say(`把这个链接发给朋友。它${made.uses > 1 ? `能用 ${made.uses} 次` : "只能用一次"}，${dateOf(made.until)}以前有效，只在这里出现这一次。`,
+          `Send this link to your friends. It works ${made.uses > 1 ? `${made.uses} times` : "once"}, until ${dateOf(made.until)}, and is shown only this once.`)}</p>
+          <div class="row"><input class="link" id="link" readonly value="${esc(link)}"><button type="button" class="small" id="copy">${say("复制", "Copy")}</button>
+          ${navigator.share ? `<button type="button" class="small light" id="share">${say("发给朋友", "Share")}</button>` : ""}</div>`;
         $("copy").onclick = () => copy($("link"), $("copy"));
-        if (navigator.share) $("share").onclick = () => navigator.share({title: "梧桐记", text: `${made.role === "viewer" ? "来看看" : "来一起记"}“${t.title}”`, url: link}).catch(() => {});
+        if (navigator.share) $("share").onclick = () => navigator.share({title: say("梧桐记", "Sycamo"),
+          text: say(`${made.role === "viewer" ? "来看看" : "来一起记"}“${t.title}”`, `${made.role === "viewer" ? "Come and see" : "Come and add to"} “${t.title}”`), url: link}).catch(() => {});
         $("invites").innerHTML = invitesTable(await api(`trips/${name}/invites`));
-      } catch (err) { box.textContent = "没生成：" + err.message; }
+      } catch (err) { box.textContent = say("没生成：", "Not made: ") + why(err); }
     };
   }
   track(t, update);
 }
 
 function stale(made) {
-  const since = [made.photos_since ? `又收到 ${made.photos_since} 张照片` : made.scan_since ? "照片重新整理过" : "", made.story_since ? "改过故事" : ""].filter(Boolean);
-  return since.length ? `做好以后${since.join("，")}。住处的保护和组图都可能变了，重做这一天再分享。` : "";
+  const since = [made.photos_since ? say(`又收到 ${made.photos_since} 张照片`, `${many(made.photos_since, "more photo")} arrived`)
+    : made.scan_since ? say("照片重新整理过", "the photos were sorted again") : "", made.story_since ? say("改过故事", "it was edited") : ""].filter(Boolean);
+  return since.length ? say(`做好以后${since.join("，")}。住处的保护和组图都可能变了，重做这一天再分享。`,
+    `Since it was made, ${since.join(" and ")}. What it hides of where you stay and its carousel may have changed: make the day again before sharing it.`) : "";
 }
 
 function settingsFold(on, made) {
-  return `<details class="fold"><summary>设置</summary>${Object.entries(SWITCHES).map(([k, [label, note]]) =>
+  return `<details class="fold"><summary>${say("设置", "Settings")}</summary>${Object.entries(SWITCHES).map(([k, [label, note]]) =>
       `<label class="switch"><input type="checkbox" data-rule="${k}"${on(k) ? " checked" : ""}> ${label} <small>${note}</small></label>`).join("")}
-    <div class="row"><button id="again" class="light">按这些设置${made ? "重做" : "做"}这一天</button></div></details>`;
+    <div class="row"><button id="again" class="light">${say(`按这些设置${made ? "重做" : "做"}这一天`, `${made ? "Make the day again" : "Make the day"} with these settings`)}</button></div></details>`;
 }
 
 // A ZIP of the pictures as they are, which needs no compression: a JPEG does not get smaller.
@@ -503,20 +681,28 @@ async function day(name, date) {
   const on = k => made ? (ASKED.includes(k) ? made.on.includes(k) : !made.off.includes(k)) : saved[k] ?? !ASKED.includes(k);
   if (made && t.withheld) {
     view.innerHTML = `<nav class="crumbs"><a href="#/trip/${esc(name)}">‹ ${esc(t.title)}</a></nav>
-      <div class="start"><p class="eyebrow">${dotted(date)} ${weekday(date)}</p><h1>这一天要重新做</h1>
-      <p class="quiet">这趟旅行撤回了原片，${t.preparing ? "正在不带它重新整理，整理好以后再看这一天。" : "要先再整理一次，整理好以后再做这一天。"}</p></div>`;
+      <div class="start"><p class="eyebrow">${dated(date)}</p><h1>${say("这一天要重新做", "This day needs making again")}</h1>
+      <p class="quiet">${say(`这趟旅行撤回了原片，${t.preparing ? "正在不带它重新整理，整理好以后再看这一天。" : "要先再整理一次，整理好以后再做这一天。"}`,
+        `Originals were withdrawn from this trip. ${t.preparing ? "Its photos are being sorted again without them: look at this day once that is done."
+          : "Sort its photos again first, then make this day again."}`)}</p></div>`;
     const wait = later => (later.withheld ? track(later, wait) : route());
     track(t, wait);
     return;
   }
   if (!made) {
-    const now = doing(t, date) || (waits(t) ? "整理好就做" : "");
+    const now = stage(t, date) || (waits(t) ? "waits" : "");
+    const heads = say({running: "这一天正在做", queued: "这一天排队中", waits: "正在整理照片"}, {running: "Making this day…", queued: "This day is queued", waits: "Sorting the photos"});
+    const says = say({running: "正在选出这一天最好的照片，做成封面、一组图和视频，一两分钟就好", queued: "排在前面的做完就做这一天", waits: "整理好以后就做这一天"},
+      {running: "Choosing the day's best photos and making its covers, carousel and movie, which takes a minute or two",
+        queued: "This day is made once the ones before it are done", waits: "This day is made once the photos are sorted"});
     view.innerHTML = `<nav class="crumbs"><a href="#/trip/${esc(name)}">‹ ${esc(t.title)}</a></nav>
-      <div class="start"><p class="eyebrow">${dotted(date)} ${weekday(date)}</p>
-      <h1>${({"正在做": "这一天正在做", "排队中": "这一天排队中", "整理好就做": "正在整理照片"})[now] || "这一天还没做"}</h1>
-      <p class="quiet">${now ? ({"正在做": "正在选出这一天最好的照片，做成封面、一组图和视频，一两分钟就好", "排队中": "排在前面的做完就做这一天",
-          "整理好就做": "整理好以后就做这一天"})[now] + "，做好以后这里会自己打开。" : can ? "选出这一天最好的照片，做成十几种封面、一组图和一段视频，每种样式各一套，挑一组发。"
-          : "参与这趟旅行的人做好这一天以后，就能在这里看。"}</p>${now || !can ? "" : `<button id="go">做这一天</button>`}</div>${can ? settingsFold(on, made) : ""}`;
+      <div class="start"><p class="eyebrow">${dated(date)}</p>
+      <h1>${heads[now] || say("这一天还没做", "This day is not made yet")}</h1>
+      <p class="quiet">${now ? says[now] + say("，做好以后这里会自己打开。", ". It opens here by itself once it is made.")
+        : can ? say("选出这一天最好的照片，做成十几种封面、一组图和一段视频，每种样式各一套，挑一组发。",
+          "Sycamo picks the day's best photos and makes a dozen or more covers, a carousel and a movie, one set in each look. Choose one and post it.")
+          : say("参与这趟旅行的人做好这一天以后，就能在这里看。", "Once someone on this trip makes this day, you can see it here.")}</p>${now || !can ? ""
+        : `<button id="go">${say("做这一天", "Make this day")}</button>`}</div>${can ? settingsFold(on, made) : ""}`;
     if (!now && can) document.getElementById("go").onclick = () => build(name, date);
     if (can) document.getElementById("again").onclick = () => build(name, date);
     const wait = later => (later.days[date] && !doing(later, date) ? route() : track(later, wait));
@@ -531,7 +717,7 @@ async function day(name, date) {
   const posters = record.posters.filter(p => p.file), skipped = record.posters.filter(p => !p.file);
   // The share chooses pages by id, which a day made again keeps wherever a page stands, and shows them by file.
   const files = record.carousel.map(c => c.file), ids = record.carousel.map(c => page(record, c));
-  const looks = record.looks || [{id: "original", name: "原图", files}];
+  const looks = record.looks || [{id: "original", name: "原图", name_en: "Original", files}];
   const lives = record.carousel.filter(c => c.live && c.live.file).length;
   // What each page shows, by the SHA-256 of its photographs. A page of a day made before pages said so shows its
   // own photograph, and the food page its plates.
@@ -591,50 +777,57 @@ async function day(name, date) {
   const lines = record.carousel.filter(c => said[c.number]).map((c, k) => {
     const p = said[c.number];
     return `<label class="caption"><i class="thumb" style="${esc(square(c))}"></i>
-      <input data-sha="${esc(p.sha256)}" data-was="${esc(p.caption || "")}" value="${esc(p.caption || "")}" placeholder="${esc(p.place || (can ? "写一句" : ""))}"
-        maxlength="40" enterkeyhint="done" aria-label="第 ${k + 1} 张照片的一句"${ro}></label>`;
+      <input data-sha="${esc(p.sha256)}" data-was="${esc(p.caption || "")}" value="${esc(p.caption || "")}" placeholder="${esc(p.place || (can ? say("写一句", "Write a line") : ""))}"
+        maxlength="40" enterkeyhint="done" aria-label="${say(`第 ${k + 1} 张照片的一句`, `Line for photo ${k + 1}`)}"${ro}></label>`;
   }).join("");
   view.innerHTML = `<nav class="crumbs"><a href="#/trip/${esc(name)}">‹ ${esc(t.title)}</a></nav>
     <section class="studio">
       <div class="stage"><div class="frame"><div class="slides" id="slides"></div>
-        <button class="nav prev" id="prev" aria-label="上一张">‹</button><button class="nav next" id="next" aria-label="下一张">›</button></div>
+        <button class="nav prev" id="prev" aria-label="${say("上一张", "Previous")}">‹</button><button class="nav next" id="next" aria-label="${say("下一张", "Next")}">›</button></div>
         <div class="under"><div class="dots" id="dots"></div><span class="counter" id="counter"></span></div>
-        <div class="actions"><button id="zip"></button><button id="swap" class="light" hidden>换一张</button></div>
-        <div class="acts"><button id="hide" class="small light">隐藏这一页</button><button id="exclude" class="small light">不用这张照片</button>
-          <button id="withdraw" class="small light" hidden>撤回原片</button></div>
-        <div class="version"><span id="whose" title="改动只存进你自己的版本，用作大家的版本以后，没有自己版本的人看到的就是它"></span>
-          <button id="publish" class="small light" hidden>用作大家的版本</button><button id="reset" class="small light" hidden>还原</button></div>
+        <div class="actions"><button id="zip"></button><button id="swap" class="light" hidden>${say("换一张", "Swap photo")}</button></div>
+        <div class="acts"><button id="hide" class="small light">${say("隐藏这一页", "Hide this page")}</button><button id="exclude" class="small light">${say("不用这张照片", "Leave this photo out")}</button>
+          <button id="withdraw" class="small light" hidden>${say("撤回原片", "Withdraw the original")}</button></div>
+        <div class="version"><span id="whose" title="${say("改动只存进你自己的版本，用作大家的版本以后，没有自己版本的人看到的就是它",
+          "Changes go into your own version only. Once you make it the group's version, it is what everyone without a version of their own sees.")}"></span>
+          <button id="publish" class="small light" hidden>${say("用作大家的版本", "Make it the group's version")}</button><button id="reset" class="small light" hidden>${say("还原", "Reset")}</button></div>
         <p class="quiet note" id="note"></p></div>
       <div class="panel">
-        <p class="eyebrow">${dotted(date)} ${weekday(date)} · ${record.picks.length} 张精选${record.food && record.food.photos.length ? ` · 美食 ${record.food.photos.length} 张` : ""}</p>
+        <p class="eyebrow">${say(`${dotted(date)} ${weekday(date)} · ${record.picks.length} 张精选${record.food && record.food.photos.length ? ` · 美食 ${record.food.photos.length} 张` : ""}`,
+          `${dated(date)} · ${many(record.picks.length, "pick")}${record.food && record.food.photos.length ? ` · ${many(record.food.photos.length, "food photo")}` : ""}`)}</p>
         <div class="words" id="words"><input id="title" class="title" data-key="title" data-was="${esc(record.title || "")}" value="${esc(record.title || "")}"
-            placeholder="${can ? "给这一天起个标题" : ""}" maxlength="40" enterkeyhint="done" aria-label="这一天的标题"${ro}${unsaid(record.title)}>
+            placeholder="${can ? say("给这一天起个标题", "Give the day a title") : ""}" maxlength="40" enterkeyhint="done" aria-label="${say("这一天的标题", "The day's title")}"${ro}${unsaid(record.title)}>
           <div class="lines"><input class="line latin" data-key="latin" data-was="${esc(record.latin || "")}" value="${esc(record.latin || "")}"
-              placeholder="${can ? "外文的一行" : ""}" maxlength="40" enterkeyhint="done" aria-label="外文的一行"${ro}${unsaid(record.latin)}>
-            <input class="line" data-key="city" data-was="${esc(city)}" value="${esc(city)}" placeholder="${esc(t.city || "城市")}" maxlength="40"
-              enterkeyhint="done" aria-label="城市"${ro}${unsaid(city)}></div>
-          ${lines && (can || record.picks.some(p => p.caption)) ? `<details class="fold near"><summary>每张照片写一句<small>印在它那一页上，不写就印地名或城市</small></summary><div class="captions">${lines}</div></details>` : ""}
-          <button id="retitle" class="small" hidden>保存文字，重做这一天</button></div>
-        <div class="notice" id="remade"${doing(t, date) || stale(made) ? "" : " hidden"}>${doing(t, date) ? `<span>${doing(t, date) === "正在做" ? "正在重做这一天" : "这一天排队重做"}，做好以后在这里换成新的。</span>`
-          : stale(made) ? `<span>${stale(made)}</span>${waits(t) || !can ? "" : `<button id="redo" class="small">重做这一天</button>`}` : ""}</div>
-        <h3>封面</h3><div class="strip" id="covers"></div>
-        <h3>样式</h3><div class="strip" id="looks"></div>
-        <h3>页面<small>点一下隐藏或放回，按住拖动换顺序</small></h3><div class="pages" id="pages"></div>
-        <h3>视频<small id="filmnote"></small></h3>
-        <div class="shapes" id="shapes"><button class="small light" data-shape="3:4">小红书 3:4</button><button class="small light" data-shape="9:16">抖音 9:16</button></div>
+              placeholder="${can ? say("外文的一行", "Subtitle") : ""}" maxlength="40" enterkeyhint="done" aria-label="${say("外文的一行", "Subtitle")}"${ro}${unsaid(record.latin)}>
+            <input class="line" data-key="city" data-was="${esc(city)}" value="${esc(city)}" placeholder="${esc(t.city || say("城市", "City"))}" maxlength="40"
+              enterkeyhint="done" aria-label="${say("城市", "City")}"${ro}${unsaid(city)}></div>
+          ${lines && (can || record.picks.some(p => p.caption)) ? `<details class="fold near"><summary>${say("每张照片写一句<small>印在它那一页上，不写就印地名或城市</small>",
+            "A line for each photo<small>Printed on its page, or the place or city when left empty</small>")}</summary><div class="captions">${lines}</div></details>` : ""}
+          <button id="retitle" class="small" hidden>${say("保存文字，重做这一天", "Save the words and make the day again")}</button></div>
+        <div class="notice" id="remade"${doing(t, date) || stale(made) ? "" : " hidden"}>${doing(t, date) ? `<span>${stage(t, date) === "running" ? say("正在重做这一天", "Making this day again")
+          : say("这一天排队重做", "This day is queued to be made again")}${say("，做好以后在这里换成新的。", ". The new one takes its place here once it is made.")}</span>`
+          : stale(made) ? `<span>${stale(made)}</span>${waits(t) || !can ? "" : `<button id="redo" class="small">${say("重做这一天", "Make the day again")}</button>`}` : ""}</div>
+        <h3>${say("封面", "Cover")}</h3><div class="strip" id="covers"></div>
+        <h3>${say("样式", "Look")}</h3><div class="strip" id="looks"></div>
+        <h3>${say("页面<small>点一下隐藏或放回，按住拖动换顺序</small>", "Pages<small>Tap to hide or bring back, hold and drag to reorder</small>")}</h3><div class="pages" id="pages"></div>
+        <h3>${say("视频", "Movie")}<small id="filmnote"></small></h3>
+        <div class="shapes" id="shapes"><button class="small light" data-shape="3:4">${say("小红书 3:4", "3:4 post")}</button><button class="small light" data-shape="9:16">${say("抖音 9:16", "9:16 full screen")}</button></div>
         <video class="film" id="film" controls playsinline preload="metadata" hidden></video>
         <div class="row"><button id="filmgo" class="light"></button></div>
         ${can ? settingsFold(on, made) : ""}
-        <details class="fold"><summary>为什么这样选</summary><table><tr><th>精选</th><th>时间</th><th>为什么</th></tr>
-          ${record.picks.map(p => `<tr><td>#${p.number}</td><td>${esc((p.time || "").slice(11, 16))}</td><td>${esc(RULES[p.rule] || p.rule)}${p.lead ? " · 主图" : ""}</td></tr>`).join("")}</table>
-          <p class="quiet">没选的 ${record.passed.length} 张：${Object.entries(reasons).map(([r, n]) => `${esc(REASONS[r] || r)} ${n}`).join("，")}</p>
-          ${skipped.length ? `<p class="quiet">这一天没做的封面：${skipped.map(p => `${esc(p.name)}（${esc(skip(p.skipped))}）`).join("，")}</p>` : ""}</details>
+        <details class="fold"><summary>${say("为什么这样选", "Why these photos")}</summary><table><tr><th>${say("精选", "Pick")}</th><th>${say("时间", "Time")}</th><th>${say("为什么", "Why")}</th></tr>
+          ${record.picks.map(p => `<tr><td>#${p.number}</td><td>${esc((p.time || "").slice(11, 16))}</td><td>${esc(RULES[p.rule] || p.rule)}${p.lead ? say(" · 主图", " · lead") : ""}</td></tr>`).join("")}</table>
+          <p class="quiet">${say(`没选的 ${record.passed.length} 张：${Object.entries(reasons).map(([r, n]) => `${esc(REASONS[r] || r)} ${n}`).join("，")}`,
+            `${many(record.passed.length, "photo")} not picked${record.passed.length ? ": " : "."}${Object.entries(reasons).map(([r, n]) => `${esc(REASONS[r] || r)} (${n})`).join(", ")}`)}</p>
+          ${skipped.length ? `<p class="quiet">${say(`这一天没做的封面：${skipped.map(p => `${esc(p.name)}（${esc(skip(p.skipped))}）`).join("，")}`,
+            `Covers not made for this day: ${skipped.map(p => `${esc(named(p))} (${esc(skip(p.skipped))})`).join("; ")}`)}</p>` : ""}</details>
       </div>
     </section>
-    <dialog class="sheet" id="swapper"><h2>换一张<small id="swapwhat"></small></h2>
-      <p class="quiet">从这一天没选的照片里挑一张，换上以后重做这一天，要一两分钟。</p>
+    <dialog class="sheet" id="swapper"><h2>${say("换一张", "Swap photo")}<small id="swapwhat"></small></h2>
+      <p class="quiet">${say("从这一天没选的照片里挑一张，换上以后重做这一天，要一两分钟。",
+        "Choose one of the photos the day did not pick. Swapping it in makes the day again, which takes a minute or two.")}</p>
       <div class="passed" id="passed"></div>
-      <div class="row"><button id="swapgo" disabled>换上这张</button><button id="swapno" class="light">取消</button></div></dialog>`;
+      <div class="row"><button id="swapgo" disabled>${say("换上这张", "Use this one")}</button><button id="swapno" class="light">${say("取消", "Cancel")}</button></div></dialog>`;
   const $ = id => document.getElementById(id);
   const strip = $("slides"), note = $("note");
   const at = () => Math.round(strip.scrollLeft / Math.max(1, strip.clientWidth));
@@ -656,8 +849,12 @@ async function day(name, date) {
     strip.scrollLeft = Math.max(0, i) * strip.clientWidth;
     mark();
     label();
-    note.textContent = !lives ? "" : state.look === "original" ? `原图里 ${lives} 张是实况照片，用 iPhone 上的梧桐记存进相册时会动。`
-      : `这个样式里 ${lives} 张也会做成实况照片，用 iPhone 上的梧桐记存进相册时会动。`;
+    note.textContent = !lives ? "" : state.look === "original" ? say(`原图里 ${lives} 张是实况照片，用 iPhone 上的梧桐记存进相册时会动。`,
+      lives === 1 ? "In Original, 1 photo is a Live Photo, which moves when saved to Photos with Sycamo on iPhone."
+        : `In Original, ${lives} photos are Live Photos, which move when saved to Photos with Sycamo on iPhone.`)
+      : say(`这个样式里 ${lives} 张也会做成实况照片，用 iPhone 上的梧桐记存进相册时会动。`,
+        lives === 1 ? "In this look, 1 page becomes a Live Photo too, which moves when saved to Photos with Sycamo on iPhone."
+          : `In this look, ${lives} pages become Live Photos too, which move when saved to Photos with Sycamo on iPhone.`);
     paintFilm();
   }
   // The share as one movie in a shape, when there is one: the one the service made of these pictures, which it keeps for
@@ -675,15 +872,16 @@ async function day(name, date) {
   function paintFilm() {
     const made = movie(), film = $("film");
     [...$("shapes").children].forEach(b => b.classList.toggle("on", b.dataset.shape === shape));
-    $("filmnote").textContent = made ? `${Math.round(made.seconds)} 秒${made.sound ? "，带原声" : ""}` : "按这一组的顺序和样式做";
+    $("filmnote").textContent = made ? say(`${Math.round(made.seconds)} 秒${made.sound ? "，带原声" : ""}`, `${Math.round(made.seconds)} s${made.sound ? ", with sound" : ""}`)
+      : say("按这一组的顺序和样式做", "Made in this carousel's order and look");
     film.classList.toggle("tall", shape === "9:16");
     if (made && film.getAttribute("src") !== full(made.file)) film.src = full(made.file);
     if (!made && film.hasAttribute("src")) { film.removeAttribute("src"); film.load(); }
     film.hidden = !made;
-    $("filmgo").textContent = made ? "下载视频" : "做成视频";
+    $("filmgo").textContent = made ? say("下载视频", "Download the movie") : say("做成视频", "Make a movie");
     $("filmgo").hidden = !made && !can;
   }
-  const label = () => { $("zip").textContent = `下载这一组 · ${slides().length} 张`; };
+  const label = () => { $("zip").textContent = say(`下载这一组 · ${slides().length} 张`, `Download · ${many(slides().length, "picture")}`); };
   // A page of the share whose photograph may be swapped for one the day passed over: the one in view, when it shows a
   // photograph of the day rather than a cover, the route card or the food page.
   // A day made before the photographs passed over carried their SHA-256 has none to swap until it is made again.
@@ -694,11 +892,11 @@ async function day(name, date) {
     const id = inView(), c = id && record.carousel[ids.indexOf(id)];
     return c && c.number != null ? id : null;
   }
-  const marked = id => (out(id) ? "不用" : state.drop.has(id) ? "×" : null);
+  const marked = id => (out(id) ? say("不用", "Out") : state.drop.has(id) ? "×" : null);
   function paintPages() {
     let n = 0;
     $("pages").innerHTML = state.order.map(id => `<button class="page${marked(id) ? " out" : ""}${out(id) ? " unused" : ""}${drag && drag.page === id ? " hole" : ""}" data-page="${esc(id)}"
-      aria-pressed="${!marked(id)}" title="${out(id) ? "用回这张照片" : state.drop.has(id) ? "放回这一页" : "隐藏这一页"}"><img src="${esc(small(shown(id)))}" alt="" draggable="false">
+      aria-pressed="${!marked(id)}" title="${out(id) ? say("用回这张照片", "Use this photo again") : state.drop.has(id) ? say("放回这一页", "Bring this page back") : say("隐藏这一页", "Hide this page")}"><img src="${esc(small(shown(id)))}" alt="" draggable="false">
       <b>${marked(id) || ++n}</b></button>`).join("");
   }
   // Which version the share shows, and what can be done with it.
@@ -706,18 +904,19 @@ async function day(name, date) {
     // Made the group's by this caller, keyed as the service keys their own version, it reads as 你, and a name in
     // Chinese takes no space before 定的.
     const caller = me && (me.person ? `person-${me.person}` : `device-${me.device}`);
-    const by = group && (group.by && group.by === caller ? "你" : group.name || group.device);
-    $("whose").textContent = version === "mine" ? "你的版本"
-      : version === "group" ? `大家的版本${by ? `（${by}${/[\u3400-\u9fff]$/.test(by) ? "" : " "}定的）` : ""}` : "自动选的";
+    const by = group && (group.by && group.by === caller ? say("你", "you") : group.name || group.device);
+    $("whose").textContent = version === "mine" ? say("你的版本", "Your version")
+      : version === "group" ? say(`大家的版本${by ? `（${by}${/[\u3400-\u9fff]$/.test(by) ? "" : " "}定的）` : ""}`, `The group's version${by ? ` (set by ${by})` : ""}`)
+      : say("自动选的", "Chosen automatically");
     $("publish").hidden = !publishes || version !== "mine";
     $("reset").hidden = version !== "mine";
-    $("reset").textContent = group ? "换回大家的版本" : "还原";
+    $("reset").textContent = group ? say("换回大家的版本", "Back to the group's version") : say("还原", "Reset");
   }
   function paint(keep) {
     whose();
-    $("covers").innerHTML = offered().map(p => `<button class="tile${state.cover === p.file ? " on" : ""}" data-cover="${esc(p.file)}"><img src="${esc(small(p.file))}" alt="" loading="lazy"><span>${esc(p.name)}</span></button>`).join("") +
-      `<button class="tile${state.cover ? "" : " on"}" data-cover=""><div class="none">∅</div><span>不加封面</span></button>`;
-    $("looks").innerHTML = looks.map(l => `<button class="tile${state.look === l.id ? " on" : ""}" data-look="${esc(l.id)}"><img src="${esc(small(l.files[ids.indexOf(visible()[0] || ids[0])] || l.files[0]))}" alt="" loading="lazy"><span>${esc(l.name)}</span></button>`).join("");
+    $("covers").innerHTML = offered().map(p => `<button class="tile${state.cover === p.file ? " on" : ""}" data-cover="${esc(p.file)}"><img src="${esc(small(p.file))}" alt="" loading="lazy"><span>${esc(named(p))}</span></button>`).join("") +
+      `<button class="tile${state.cover ? "" : " on"}" data-cover=""><div class="none">∅</div><span>${say("不加封面", "No cover")}</span></button>`;
+    $("looks").innerHTML = looks.map(l => `<button class="tile${state.look === l.id ? " on" : ""}" data-look="${esc(l.id)}"><img src="${esc(small(l.files[ids.indexOf(visible()[0] || ids[0])] || l.files[0]))}" alt="" loading="lazy"><span>${esc(named(l))}</span></button>`).join("");
     paintPages();
     paintStage(keep);
   }
@@ -732,14 +931,14 @@ async function day(name, date) {
   };
   const theirs = async err => {
     const found = err.status === 409 && await api(`trips/${name}/days/${date}/choice`).catch(() => null);
-    if (!found) { note.textContent = "没存上：" + err.message; return; }
+    if (!found) { note.textContent = say("没存上：", "Not saved: ") + why(err); return; }
     take(found); paint(true);
-    note.textContent = "另一台设备刚存过你的这一组，这里换成了那边存的。";
+    note.textContent = say("另一台设备刚存过你的这一组，这里换成了那边存的。", "Another device just saved your version, so this page now shows that one.");
   };
   const store = given => (saving = saving.then(async () => {
     try {
       opened(await send(`trips/${name}/days/${date}/choice`, "PUT", {...given, base: revision}));
-      if (!note.textContent) note.textContent = "已存进你的版本，别人看到的还是大家的版本。";
+      if (!note.textContent) note.textContent = say("已存进你的版本，别人看到的还是大家的版本。", "Saved to your version. Everyone else still sees the group's version.");
     } catch (err) { await theirs(err); }
   }));
   const save = () => {
@@ -750,15 +949,15 @@ async function day(name, date) {
   function remaking(job) {
     if (!job || asked === job.id) return;
     asked = job.id;
-    note.textContent = "正在做不带这张照片的封面……";
+    note.textContent = say("正在做不带这张照片的封面……", "Making the covers again without this photo…");
     watch(job).then(async j => {
       asked = null;
       const again = j.state === "done" && await api(`trips/${name}/days/${date}/day.private.json`).catch(() => null);
-      if (!again || again.made.finished !== record.made.finished) { note.textContent = j.state === "done" ? "" : "不带这张照片的封面没做成。"; return; }
+      if (!again || again.made.finished !== record.made.finished) { note.textContent = j.state === "done" ? "" : say("不带这张照片的封面没做成。", "The covers without this photo were not made."); return; }
       record.remade = again.remade;
       state.cover = coverOf(state.cover);
       paint(true);
-      note.textContent = "不带这张照片的封面做好了。";
+      note.textContent = say("不带这张照片的封面做好了。", "The covers without this photo are ready.");
     });
   }
   $("covers").onclick = e => {
@@ -783,7 +982,7 @@ async function day(name, date) {
     try {
       const found = await post(`trips/${name}/days/${date}/choice/reset`, {base: revision});
       take(found); paint(false); opened(found);
-      note.textContent = found.version === "group" ? "换回了大家的版本。" : "还原成了这一天做好时的样子。";
+      note.textContent = found.version === "group" ? say("换回了大家的版本。", "Back to the group's version.") : say("还原成了这一天做好时的样子。", "Reset to the day as it was made.");
     } catch (err) { await theirs(err); }
   };
   $("publish").onclick = async () => {
@@ -791,8 +990,8 @@ async function day(name, date) {
     await saving;
     try {
       opened(await post(`trips/${name}/days/${date}/choice/publish`, {revision}));
-      note.textContent = "已用作大家的版本，没有自己版本的人打开看到的就是这一组。";
-    } catch (err) { note.textContent = "没用上：" + err.message; }
+      note.textContent = say("已用作大家的版本，没有自己版本的人打开看到的就是这一组。", "This is now the group's version: everyone without a version of their own sees it.");
+    } catch (err) { note.textContent = say("没用上：", "Not made the group's version: ") + why(err); }
   };
   $("hide").onclick = () => {
     const id = inView();
@@ -816,19 +1015,19 @@ async function day(name, date) {
     if (made) {
       const a = document.createElement("a");
       a.href = full(made.file);
-      a.download = `梧桐记-${date}-${look().name}-${shape.replace(":", "x")}.mp4`;
+      a.download = `${say("梧桐记", "Sycamo")}-${date}-${named(look())}-${shape.replace(":", "x")}.mp4`;
       a.click();
       return;
     }
-    button.disabled = true; button.textContent = "正在做视频…";
+    button.disabled = true; button.textContent = say("正在做视频…", "Making the movie…");
     try {
       const job = await watch(await post(`trips/${name}/days/${date}/reel`, {shape, pictures: slides()}));
-      if (job.state !== "done") throw new Error((job.log || "").trim().split("\n").pop() || job.error || "退出码 " + job.exit);
+      if (job.state !== "done") throw new Error((job.log || "").trim().split("\n").pop() || job.error || say("退出码 ", "exit code ") + job.exit);
       const again = await api(`trips/${name}/days/${date}/day.private.json`);
-      if (again.made.finished !== record.made.finished) throw new Error("这一天在服务上重做过，刷新后再试");
+      if (again.made.finished !== record.made.finished) throw new Error(say("这一天在服务上重做过，刷新后再试", "This day was made again on the service. Reload the page and try again."));
       record.reels = again.reels; record.movies = again.movies;
-      if (!movie()) note.textContent = "这一组在做的时候又改过，再点一次“做成视频”。";
-    } catch (err) { note.textContent = "视频没做成：" + err.message; }
+      if (!movie()) note.textContent = say("这一组在做的时候又改过，再点一次“做成视频”。", "The carousel changed while the movie was being made. Select “Make a movie” again.");
+    } catch (err) { note.textContent = say("视频没做成：", "The movie was not made: ") + why(err); }
     button.disabled = false; paintFilm();
   };
   // The photograph in view may be withdrawn from the trip, with the other files of it, by whoever sent it and by the owner.
@@ -840,10 +1039,11 @@ async function day(name, date) {
     const sha = photo(), first = originals.find(f => f.sha256 === sha);
     if (!mine(sha)) return;
     const parts = originals.filter(f => f.device === first.device && family(f.name) === family(first.name));
-    if (!confirm(`从这趟旅行撤回这张照片（${parts.map(f => f.name).join("、")}）？撤回以后它就删掉了，这一天和整本书会不带它重新做。`)) return;
+    if (!confirm(say(`从这趟旅行撤回这张照片（${parts.map(f => f.name).join("、")}）？撤回以后它就删掉了，这一天和整本书会不带它重新做。`,
+      `Withdraw this photo (${parts.map(f => f.name).join(", ")}) from the trip? It is then deleted, and the day and the whole book are made again without it.`))) return;
     // The studio goes at once, since what it shows is withheld from the moment the photograph is withdrawn.
-    view.innerHTML = `<p class="quiet">正在撤回……</p>`;
-    await post(`trips/${name}/files/${sha}/remove`).catch(err => alert("没撤回：" + err.message));
+    view.innerHTML = `<p class="quiet">${say("正在撤回……", "Withdrawing…")}</p>`;
+    await post(`trips/${name}/files/${sha}/remove`).catch(err => alert(say("没撤回：", "Not withdrawn: ") + why(err)));
     route();
   };
   const swapper = $("swapper");
@@ -853,7 +1053,7 @@ async function day(name, date) {
     const page = photo();
     if (!page) return;
     taking = null;
-    $("swapwhat").textContent = `第 ${at() + 1} 张`;
+    $("swapwhat").textContent = say(`第 ${at() + 1} 张`, `Picture ${at() + 1}`);
     $("passed").innerHTML = choosable.map(p => `<button data-id="${esc(p.sha256)}"><img src="${esc(full(p.small))}" alt="" loading="lazy">
       <span>${esc([(p.time || "").slice(11, 16), p.reason === "the day lists its own picks" ? "" : REASONS[p.reason] || p.reason].filter(Boolean).join(" · "))}</span></button>`).join("");
     $("swapgo").disabled = true;
@@ -880,25 +1080,28 @@ async function day(name, date) {
       await store({...kept, order: kept.order.map(id => (id === out ? taken : id)), drop: kept.drop.filter(id => id !== taken)});
       sessionStorage.setItem(`at:${name}/${date}`, taken);
       await build(name, date);
-    } catch (err) { note.textContent = elsewhere(err) ? "这一天刚在别处改过，没换成，等它重新做好后再换。" : "没换成：" + err.message; }
+    } catch (err) {
+      note.textContent = elsewhere(err) ? say("这一天刚在别处改过，没换成，等它重新做好后再换。", "This day was just changed elsewhere, so the photo was not swapped. Swap it once the day is made again.")
+        : say("没换成：", "Not swapped: ") + why(err);
+    }
   };
   $("zip").onclick = async () => {
     const button = $("zip"), list = slides();
-    button.disabled = true; button.textContent = "正在打包…";
+    button.disabled = true; button.textContent = say("正在打包…", "Packing…");
     try {
       // Every picture or none, so that no post goes out with one missing.
       const files = await Promise.all(list.map(async (f, k) => {
         const r = await fetch(full(f), {credentials: "same-origin"});
-        if (r.status === 409) throw new Error("这一天在服务上重做过，刷新后再下载");
-        if (!r.ok) throw new Error(`第 ${k + 1} 张没下载下来（${r.status}）`);
+        if (r.status === 409) throw new Error(say("这一天在服务上重做过，刷新后再下载", "This day was made again on the service. Reload the page and download again."));
+        if (!r.ok) throw new Error(say(`第 ${k + 1} 张没下载下来（${r.status}）`, `Picture ${k + 1} did not arrive (${r.status}).`));
         return {name: `${String(k + 1).padStart(2, "0")}.jpg`, data: new Uint8Array(await r.arrayBuffer())};
       }));
       const a = document.createElement("a");
       a.href = URL.createObjectURL(zip(files));
-      a.download = `梧桐记-${date}-${look().name}.zip`;
+      a.download = `${say("梧桐记", "Sycamo")}-${date}-${named(look())}.zip`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-    } catch (err) { note.textContent = "没打包成：" + err.message; }
+    } catch (err) { note.textContent = say("没打包成：", "Could not download: ") + why(err); }
     button.disabled = false; label();
   };
 
@@ -1025,7 +1228,9 @@ async function day(name, date) {
       await build(name, date);
     } catch (err) {
       if (elsewhere(err)) sessionStorage.setItem(draft, JSON.stringify(said));
-      note.textContent = elsewhere(err) ? "这一天刚在别处改过，你写的字还留着，等它重新做好后看一眼再存。" : "文字没存上：" + err.message;
+      note.textContent = elsewhere(err) ? say("这一天刚在别处改过，你写的字还留着，等它重新做好后看一眼再存。",
+        "This day was just changed elsewhere. Your words are kept here: look over them once the day is made again, then save.")
+        : say("文字没存上：", "The words were not saved: ") + why(err);
       retitle.disabled = false;
     }
   };
@@ -1037,15 +1242,15 @@ async function day(name, date) {
     const again = later.days[date];
     if (again && again.made !== made.made && !doing(later, date)) {
       $("remade").hidden = false;
-      $("remade").innerHTML = `<span>这一天重新做好了。</span><button id="fresh" class="small">看新的</button>`;
+      $("remade").innerHTML = `<span>${say("这一天重新做好了。", "This day has been made again.")}</span><button id="fresh" class="small">${say("看新的", "See the new one")}</button>`;
       $("fresh").onclick = () => route();
     } else track(later, wait);
   };
   track(t, wait);
   paint(false);
   remaking(choice.remaking);
-  if (choice.recheck) note.textContent = "之前存的页面对不上重做后的这一天，请再看一遍要哪几页。";
-  else if (!retitle.hidden) note.textContent = "上次没存上的字还在这里，看一眼再存。";
+  if (choice.recheck) note.textContent = say("之前存的页面对不上重做后的这一天，请再看一遍要哪几页。", "The pages saved before no longer match the day as made again. Check which pages you want.");
+  else if (!retitle.hidden) note.textContent = say("上次没存上的字还在这里，看一眼再存。", "The words that were not saved last time are still here. Look over them, then save.");
   const landing = sessionStorage.getItem(`at:${name}/${date}`);
   if (landing) {
     sessionStorage.removeItem(`at:${name}/${date}`);
@@ -1069,57 +1274,68 @@ async function build(name, date) {
 async function account() {
   const [devices, list] = await Promise.all([api("devices"), api("trips")]);
   const titles = Object.fromEntries(list.map(t => [t.trip, t.title])), ours = list.filter(t => t.role !== "viewer");
-  view.innerHTML = `<nav class="crumbs"><a href="#/">‹ 旅行</a></nav><h1>${esc(me.name)}</h1>
-    <h2>登录着的设备</h2><table id="devices">${devices.map(d => `<tr><td>${KIND[d.kind] || esc(d.kind)}${d.this ? "（这一台）" : ""}</td>
-      <td>${d.added ? dateOf(d.added) + "登录" : ""}${d.scope === "upload" ? `<br><small class="quiet">只能往“${esc(titles[d.trip] || d.trip)}”发原片，${dateOf(d.until)}以前${d.bytes ? `，已发 ${sized(d.sent)}，最多 ${sized(d.bytes)}` : ""}</small>` : ""}</td>
-      <td><button class="small light" data-forget="${esc(d.name)}">${d.this ? "退出登录" : "移除"}</button></td></tr>`).join("")}</table>
-    <h2>让另一台设备登录</h2><p class="quiet">在那台设备上打开梧桐记，登录时填这里给出的配对码。配对码十分钟内有效，只能用一次。</p>
-    <div class="row" id="pairs"><button class="light" data-pair="browser">给另一个浏览器</button><button class="light" data-pair="phone">给 iPhone 上的梧桐记</button></div>
+  view.innerHTML = `<nav class="crumbs"><a href="#/">‹ ${say("旅行", "Trips")}</a></nav><h1>${esc(me.name)}</h1>
+    <h2>${say("登录着的设备", "Signed-in devices")}</h2><table id="devices">${devices.map(d => `<tr><td>${KIND[d.kind] || esc(d.kind)}${d.this ? say("（这一台）", " (this one)") : ""}</td>
+      <td>${d.added ? say(dateOf(d.added) + "登录", "Signed in " + dateOf(d.added)) : ""}${d.scope === "upload" ? `<br><small class="quiet">${say(`只能往“${esc(titles[d.trip] || d.trip)}”发原片，${dateOf(d.until)}以前${d.bytes ? `，已发 ${sized(d.sent)}，最多 ${sized(d.bytes)}` : ""}`,
+        `Sends originals only to “${esc(titles[d.trip] || d.trip)}”, until ${dateOf(d.until)}${d.bytes ? `, ${sized(d.sent)} of ${sized(d.bytes)} sent` : ""}`)}</small>` : ""}</td>
+      <td><button class="small light" data-forget="${esc(d.name)}">${d.this ? say("退出登录", "Sign out") : say("移除", "Remove")}</button></td></tr>`).join("")}</table>
+    <h2>${say("让另一台设备登录", "Sign in another device")}</h2><p class="quiet">${say("在那台设备上打开梧桐记，登录时填这里给出的配对码。配对码十分钟内有效，只能用一次。",
+      "Open Sycamo on that device and, when you sign in, enter the pairing code made here. A pairing code works once, for ten minutes.")}</p>
+    <div class="row" id="pairs"><button class="light" data-pair="browser">${say("给另一个浏览器", "For another browser")}</button><button class="light" data-pair="phone">${say("给 iPhone 上的梧桐记", "For Sycamo on iPhone")}</button></div>
     <div id="paired"></div>
-    ${ours.length ? `<h2>给 AI 助手的上传码</h2><p class="quiet">拿到这个码的 AI 助手或者电脑上的 <code>sycamo upload</code> 只能往你选的一趟旅行发原片，别的都看不到，到期或者发够了就失效。</p>
-      <form class="box" id="agent"><label>发到哪趟旅行</label><select name="trip">${ours.map(t => `<option value="${esc(t.trip)}">${esc(t.title)}</option>`).join("")}</select>
-        <div class="row numbers"><label>几天内有效</label><input name="days" type="number" min="1" max="30" value="7">
-          <label>最多发多少 GB，可不填</label><input name="gb" type="number" min="0.1" step="0.1"></div>
-        <div class="row"><button>生成上传码</button></div><div id="agentcode"></div></form>` : ""}
-    <h2>删除账号</h2><p class="quiet">你建的旅行会整个删掉，你发到别人旅行里的原片都会撤回，你也会离开每一趟旅行。删掉以后找不回来。</p>
-    <div class="row"><button id="forsake" class="light danger">删除我的账号</button></div>`;
+    ${ours.length ? `<h2>${say("给 AI 助手的上传码", "Upload code for an AI assistant")}</h2><p class="quiet">${say("拿到这个码的 AI 助手或者电脑上的 <code>sycamo upload</code> 只能往你选的一趟旅行发原片，别的都看不到，到期或者发够了就失效。",
+        "With this code, an AI assistant or <code>sycamo upload</code> on a computer can send originals to the trip you choose and see nothing else. The code stops working once it expires or has sent as much as it may.")}</p>
+      <form class="box" id="agent"><label>${say("发到哪趟旅行", "Trip to send to")}</label><select name="trip">${ours.map(t => `<option value="${esc(t.trip)}">${esc(t.title)}</option>`).join("")}</select>
+        <div class="row numbers"><label>${say("几天内有效", "Days")}</label><input name="days" type="number" min="1" max="30" value="7">
+          <label>${say("最多发多少 GB，可不填", "Limit in GB (optional)")}</label><input name="gb" type="number" min="0.1" step="0.1"></div>
+        <div class="row"><button>${say("生成上传码", "Make an upload code")}</button></div><div id="agentcode"></div></form>` : ""}
+    <h2>${say("删除账号", "Delete account")}</h2><p class="quiet">${say("你建的旅行会整个删掉，你发到别人旅行里的原片都会撤回，你也会离开每一趟旅行。删掉以后找不回来。",
+      "The trips you started are deleted in full, the originals you sent to other trips are withdrawn, and you leave every trip. This cannot be undone.")}</p>
+    <div class="row"><button id="forsake" class="light danger">${say("删除我的账号", "Delete my account")}</button></div>`;
   const $ = id => document.getElementById(id);
   // A code to type on the device to be let in, in two groups of five.
   const shown = (code, line) => `<p class="code">${code.slice(0, 5)} ${code.slice(5)}</p><p class="quiet">${line}</p>`;
   $("devices").onclick = async e => {
     const button = e.target.closest("[data-forget]"), d = button && devices.find(x => x.name === button.dataset.forget);
-    if (!d || !confirm(d.this ? "在这台设备上退出登录？" : `移除这台${KIND[d.kind] || "设备"}？它马上就进不来了。`)) return;
+    if (!d || !confirm(d.this ? say("在这台设备上退出登录？", "Sign out on this device?")
+      : say(`移除这台${KIND[d.kind] || "设备"}？它马上就进不来了。`, `Remove this ${(KIND[d.kind] || "device").toLowerCase()}? It is signed out at once.`))) return;
     try {
       await post(`devices/${encodeURIComponent(d.name)}/remove`);
-      if (d.this) signIn("已经退出登录。"); else route();
-    } catch (err) { alert("没成：" + err.message); }
+      if (d.this) signIn(say("已经退出登录。", "Signed out.")); else route();
+    } catch (err) { alert(say("没成：", "That did not work: ") + why(err)); }
   };
   $("pairs").onclick = async e => {
     const button = e.target.closest("[data-pair]");
     if (!button) return;
     try {
       const made = await post("pairings", {kind: button.dataset.pair});
-      $("paired").innerHTML = shown(made.code, `${clock(made.until)}以前，在${button.dataset.pair === "phone" ? " iPhone 上的梧桐记" : "另一个浏览器打开的梧桐记"}里登录时填这个码。`);
-    } catch (err) { $("paired").textContent = "没生成：" + err.message; }
+      $("paired").innerHTML = shown(made.code, say(`${clock(made.until)}以前，在${button.dataset.pair === "phone" ? " iPhone 上的梧桐记" : "另一个浏览器打开的梧桐记"}里登录时填这个码。`,
+        `Enter this code before ${clock(made.until)}, when you sign in to ${button.dataset.pair === "phone" ? "Sycamo on iPhone" : "Sycamo in the other browser"}.`));
+    } catch (err) { $("paired").textContent = say("没生成：", "Not made: ") + why(err); }
   };
   if (ours.length) $("agent").onsubmit = async e => {
     e.preventDefault();
     const f = new FormData(e.target), gb = parseFloat(f.get("gb")), days = +f.get("days");
     try {
       const made = await post("pairings", {kind: "computer", scope: "upload", trip: f.get("trip"), days, bytes: gb > 0 ? Math.round(gb * 1e9) : null});
-      $("agentcode").innerHTML = shown(made.code, `把这个码和服务的地址 ${esc(location.origin)} 一起交给 AI 助手。它要在 ${clock(made.until)} 以前用上这个码，之后 ${days} 天里能往“${esc(titles[f.get("trip")])}”发原片。`);
-    } catch (err) { $("agentcode").textContent = "没生成：" + err.message; }
+      $("agentcode").innerHTML = shown(made.code, say(`把这个码和服务的地址 ${esc(location.origin)} 一起交给 AI 助手。它要在 ${clock(made.until)} 以前用上这个码，之后 ${days} 天里能往“${esc(titles[f.get("trip")])}”发原片。`,
+        `Give the AI assistant this code with the service's address, ${esc(location.origin)}. It must use the code before ${clock(made.until)}, and can then send originals to “${esc(titles[f.get("trip")])}” for ${many(days, "day")}.`));
+    } catch (err) { $("agentcode").textContent = say("没生成：", "Not made: ") + why(err); }
   };
   $("forsake").onclick = async () => {
-    const typed = prompt(`删除以后找不回来。确定要删，就输入你的名字“${me.name}”。`);
+    const typed = prompt(say(`删除以后找不回来。确定要删，就输入你的名字“${me.name}”。`, `This cannot be undone. To delete your account, type your name, “${me.name}”.`));
     if (typed === null) return;
-    if (typed.trim() !== me.name.trim()) return alert("名字对不上，没有删。");
+    if (typed.trim() !== me.name.trim()) return alert(say("名字对不上，没有删。", "The name does not match, so nothing was deleted."));
     try {
       await post("me/remove");
       me = null;
       $("who").textContent = "";
-      view.innerHTML = `<div class="start"><h1>账号删掉了</h1><p class="quiet">你建的旅行和你发的原片都删掉了。谢谢你用过梧桐记。</p></div>`;
-    } catch (err) { alert(err.status === 409 ? "你的一趟旅行还有任务在排队或进行中，做完以后再删。" : "没删完：" + err.message); }
+      view.innerHTML = `<div class="start"><h1>${say("账号删掉了", "Your account is deleted")}</h1><p class="quiet">${say("你建的旅行和你发的原片都删掉了。谢谢你用过梧桐记。",
+        "The trips you started and the originals you sent are deleted. Thank you for using Sycamo.")}</p></div>`;
+    } catch (err) {
+      alert(err.status === 409 ? say("你的一趟旅行还有任务在排队或进行中，做完以后再删。", "One of your trips has a job queued or in progress. Delete your account once it is done.")
+        : say("没删完：", "Not all deleted: ") + why(err));
+    }
   };
 }
 
@@ -1139,7 +1355,11 @@ async function route() {
     if (location.hash !== opened) scrollTo(0, 0);
     opened = location.hash;
   } catch (err) {
-    if (err.message !== "需要登录") view.innerHTML = `<p class="quiet">${err.status === 410 ? "这趟旅行撤回了原片，这一天正在不带它重新做，过一会儿再打开。" : "出错了：" + esc(err.message)}</p>`;
+    if (err.message !== SIGNED_OUT) {
+      view.innerHTML = `<p class="quiet">${err.status === 410 ? say("这趟旅行撤回了原片，这一天正在不带它重新做，过一会儿再打开。",
+        "Originals were withdrawn from this trip, and this day is being made again without them. Open it again in a while.")
+        : say("出错了：", "Something went wrong: ") + esc(why(err))}</p>`;
+    }
   }
 }
 window.addEventListener("hashchange", route);

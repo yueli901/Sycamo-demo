@@ -9,7 +9,7 @@
 
 <p align="center">
   <a href="https://yueli901.github.io/Sycamo-demo/">Website</a> ·
-  <a href="https://yueli901.github.io/Sycamo-demo/demo/">Live demo</a> ·
+  <a href="https://yueli901.github.io/Sycamo-demo/demo/?lang=en">Live demo</a> ·
   <a href="README.zh-CN.md">中文</a>
 </p>
 
@@ -25,7 +25,7 @@ This repository holds Sycamo's website and its interactive demo. The software th
 
 **[The website](https://yueli901.github.io/Sycamo-demo/)** shows what Sycamo made for a day in each of five places, Kyoto, Santorini, Lauterbrunnen, Cinque Terre and Hallstatt, as covers, the first page in every look and a short movie.
 
-**[The live demo](https://yueli901.github.io/Sycamo-demo/demo/)** opens the studio on a day in Porto from an example trip through Lisbon, Sintra and Porto. Covers, looks, pages and the download all work in the browser. The studio is in Chinese, as it ships.
+**[The live demo](https://yueli901.github.io/Sycamo-demo/demo/?lang=en)** opens the studio on a day in Porto from an example trip through Lisbon, Sintra and Porto. Covers, looks, pages and the download all work in the browser. The studio follows the browser, in English or in Chinese, with a switch between the two.
 
 Every day shown in both was made by the application itself from freely licensed photographs, whose authors are named in [CREDITS.md](CREDITS.md).
 

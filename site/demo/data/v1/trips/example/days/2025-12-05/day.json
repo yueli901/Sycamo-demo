@@ -12,6 +12,7 @@
    "template": "magazine",
    "file": "posters/magazine.jpg",
    "name": "杂志封面",
+   "name_en": "Magazine cover",
    "shows": [
     "58173334b63d7bc11a15669490bd7856079ee5d4f437a9b7703ef342c2d30ac2"
    ]
@@ -20,6 +21,7 @@
    "template": "quad",
    "file": "posters/quad.jpg",
    "name": "四宫格题字",
+   "name_en": "Four squares",
    "shows": [
     "b2d6faca7df5d0227df9923b08fa7b5a0b5d1b47839d49f3619bb25bf734db15",
     "219360b85007b553abd6e2d0cf81fe064953522cbfd4a6dd5932076d097b8944",
@@ -30,12 +32,14 @@
   {
    "template": "walk",
    "name": "编号步行线",
+   "name_en": "Numbered walk",
    "skipped": "needs 4 named stops, the day has 0"
   },
   {
    "template": "block",
    "file": "posters/block.jpg",
    "name": "上图下色块",
+   "name_en": "Colour block",
    "shows": [
     "0a3e99f6bf38f90365f6078fc311ef731469e8537ab4ae9907eb34462bb9bdab"
    ]
@@ -44,6 +48,7 @@
    "template": "vertical",
    "file": "posters/vertical.jpg",
    "name": "竖排题字",
+   "name_en": "Vertical title",
    "shows": [
     "58173334b63d7bc11a15669490bd7856079ee5d4f437a9b7703ef342c2d30ac2"
    ]
@@ -52,6 +57,7 @@
    "template": "frames",
    "file": "posters/frames.jpg",
    "name": "一日五帧",
+   "name_en": "Five frames",
    "shows": [
     "0a3e99f6bf38f90365f6078fc311ef731469e8537ab4ae9907eb34462bb9bdab",
     "b2d6faca7df5d0227df9923b08fa7b5a0b5d1b47839d49f3619bb25bf734db15",
@@ -64,6 +70,7 @@
    "template": "torn",
    "file": "posters/torn.jpg",
    "name": "撕纸拼贴",
+   "name_en": "Torn paper",
    "shows": [
     "b2d6faca7df5d0227df9923b08fa7b5a0b5d1b47839d49f3619bb25bf734db15",
     "bc4158e389f540616eb50d481a26e9ae5e90cae359343ae8637dc688daeee460",
@@ -74,6 +81,7 @@
    "template": "film",
    "file": "posters/film.jpg",
    "name": "胶片手账",
+   "name_en": "Film scrapbook",
    "shows": [
     "b2d6faca7df5d0227df9923b08fa7b5a0b5d1b47839d49f3619bb25bf734db15",
     "bc4158e389f540616eb50d481a26e9ae5e90cae359343ae8637dc688daeee460",
@@ -84,6 +92,7 @@
    "template": "quiet",
    "file": "posters/quiet.jpg",
    "name": "留白日签",
+   "name_en": "Day card",
    "shows": [
     "bc4158e389f540616eb50d481a26e9ae5e90cae359343ae8637dc688daeee460"
    ]
@@ -91,12 +100,14 @@
   {
    "template": "nine",
    "name": "八图一字格",
+   "name_en": "Eight and a title",
    "skipped": "needs 8 photographs, the day has 6"
   },
   {
    "template": "stamps",
    "file": "posters/stamps.jpg",
    "name": "邮票集章",
+   "name_en": "Stamps",
    "shows": [
     "219360b85007b553abd6e2d0cf81fe064953522cbfd4a6dd5932076d097b8944",
     "bc4158e389f540616eb50d481a26e9ae5e90cae359343ae8637dc688daeee460",
@@ -107,6 +118,7 @@
    "template": "booth",
    "file": "posters/booth.jpg",
    "name": "人生四格",
+   "name_en": "Photo booth",
    "shows": [
     "b2d6faca7df5d0227df9923b08fa7b5a0b5d1b47839d49f3619bb25bf734db15",
     "219360b85007b553abd6e2d0cf81fe064953522cbfd4a6dd5932076d097b8944",
@@ -117,12 +129,14 @@
   {
    "template": "ticket",
    "name": "车票票根",
+   "name_en": "Train ticket",
    "skipped": "needs 2 named stops, the day has 0"
   },
   {
    "template": "press",
    "file": "posters/press.jpg",
    "name": "报纸头版",
+   "name_en": "Front page",
    "shows": [
     "0a3e99f6bf38f90365f6078fc311ef731469e8537ab4ae9907eb34462bb9bdab",
     "b2d6faca7df5d0227df9923b08fa7b5a0b5d1b47839d49f3619bb25bf734db15",
@@ -133,6 +147,7 @@
    "template": "camcorder",
    "file": "posters/camcorder.jpg",
    "name": "DV 取景框",
+   "name_en": "Viewfinder",
    "shows": [
     "0a3e99f6bf38f90365f6078fc311ef731469e8537ab4ae9907eb34462bb9bdab"
    ]
@@ -140,11 +155,13 @@
   {
    "template": "exif",
    "name": "参数边框",
+   "name_en": "Camera data",
    "skipped": "no photograph for slot 1 gives its camera's settings"
   },
   {
    "template": "route",
    "name": "一日路线",
+   "name_en": "The day's route",
    "skipped": "needs 3 named stops, the day has 0"
   }
  ],
@@ -245,6 +262,7 @@
   {
    "id": "original",
    "name": "原图",
+   "name_en": "Original",
    "files": [
     "carousel/01.jpg",
     "carousel/02.jpg",
@@ -257,6 +275,7 @@
   {
    "id": "gallery",
    "name": "留白",
+   "name_en": "White space",
    "files": [
     "looks/gallery/01.jpg",
     "looks/gallery/02.jpg",
@@ -269,6 +288,7 @@
   {
    "id": "block",
    "name": "色卡",
+   "name_en": "Swatches",
    "files": [
     "looks/block/01.jpg",
     "looks/block/02.jpg",
@@ -281,6 +301,7 @@
   {
    "id": "polaroid",
    "name": "拍立得",
+   "name_en": "Instant",
    "files": [
     "looks/polaroid/01.jpg",
     "looks/polaroid/02.jpg",
@@ -293,6 +314,7 @@
   {
    "id": "frost",
    "name": "毛玻璃",
+   "name_en": "Frosted glass",
    "files": [
     "looks/frost/01.jpg",
     "looks/frost/02.jpg",
@@ -305,6 +327,7 @@
   {
    "id": "mono",
    "name": "黑白",
+   "name_en": "Black and white",
    "files": [
     "looks/mono/01.jpg",
     "looks/mono/02.jpg",
@@ -317,6 +340,7 @@
   {
    "id": "player",
    "name": "播放器",
+   "name_en": "Player",
    "files": [
     "looks/player/01.jpg",
     "looks/player/02.jpg",
@@ -329,6 +353,7 @@
   {
    "id": "film",
    "name": "胶片",
+   "name_en": "Film",
    "files": [
     "looks/film/01.jpg",
     "looks/film/02.jpg",
@@ -341,6 +366,7 @@
   {
    "id": "ccd",
    "name": "数码",
+   "name_en": "Digicam",
    "files": [
     "looks/ccd/01.jpg",
     "looks/ccd/02.jpg",
@@ -353,6 +379,7 @@
   {
    "id": "camcorder",
    "name": "录像",
+   "name_en": "Camcorder",
    "files": [
     "looks/camcorder/01.jpg",
     "looks/camcorder/02.jpg",
@@ -365,6 +392,7 @@
   {
    "id": "kraft",
    "name": "手账",
+   "name_en": "Scrapbook",
    "files": [
     "looks/kraft/01.jpg",
     "looks/kraft/02.jpg",
@@ -377,6 +405,7 @@
   {
    "id": "museum",
    "name": "画框",
+   "name_en": "Framed",
    "files": [
     "looks/museum/01.jpg",
     "looks/museum/02.jpg",
@@ -389,6 +418,7 @@
   {
    "id": "night",
    "name": "夜色",
+   "name_en": "Night",
    "files": [
     "looks/night/01.jpg",
     "looks/night/02.jpg",
@@ -401,6 +431,7 @@
   {
    "id": "cinema",
    "name": "电影",
+   "name_en": "Cinema",
    "files": [
     "looks/cinema/01.jpg",
     "looks/cinema/02.jpg",
@@ -413,6 +444,7 @@
   {
    "id": "postcard",
    "name": "明信片",
+   "name_en": "Postcard",
    "files": [
     "looks/postcard/01.jpg",
     "looks/postcard/02.jpg",
@@ -425,6 +457,7 @@
   {
    "id": "ticket",
    "name": "票根",
+   "name_en": "Ticket",
    "files": [
     "looks/ticket/01.jpg",
     "looks/ticket/02.jpg",
@@ -437,6 +470,7 @@
   {
    "id": "magazine",
    "name": "杂志",
+   "name_en": "Magazine",
    "files": [
     "looks/magazine/01.jpg",
     "looks/magazine/02.jpg",
@@ -449,6 +483,7 @@
   {
    "id": "headline",
    "name": "大字",
+   "name_en": "Headline",
    "files": [
     "looks/headline/01.jpg",
     "looks/headline/02.jpg",
@@ -461,6 +496,7 @@
   {
    "id": "press",
    "name": "报纸",
+   "name_en": "Newspaper",
    "files": [
     "looks/press/01.jpg",
     "looks/press/02.jpg",
@@ -473,6 +509,7 @@
   {
    "id": "exif",
    "name": "参数",
+   "name_en": "Camera data",
    "files": [
     "looks/exif/01.jpg",
     "looks/exif/02.jpg",

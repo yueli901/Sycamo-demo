@@ -17,7 +17,9 @@ Every photograph shown on the website and in the demo is a freely licensed photo
 
 ## Pictures made from the photographs
 
-The covers, pages, looks and movies that Sycamo made from these photographs, on the website and in the demo, are shared under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). They are modified versions of the photographs: cropped, resized, levelled and developed, set in a layout with words and dates, and, where CREDITS.md says so, drawn cartoon faces cover the faces of people who could otherwise be recognised. When you reuse one, credit the photographs' authors as CREDITS.md does and Yue Li for the rest. The licence covers each picture as it stands. It does not license the template it was made with, the software, the names or the logo.
+The covers, pages, looks and movies that Sycamo made from these photographs, on the website and in the demo, are modified versions of them. The photographs are cropped, resized, levelled and developed and set in a layout with words and dates, and where CREDITS.md says so, drawn cartoon faces cover the faces of people who could otherwise be recognised. CREDITS.md names the photographs in each picture.
+
+A picture made with a photograph under a CC BY-SA licence is shared under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), as that photograph's licence requires. In every other picture, each photograph keeps its own licence and Yue Li reserves all rights in the rest. When you reuse a picture, credit the photographs' authors as CREDITS.md does, and Yue Li for the rest. No picture licenses the template it was made with, the software, the names or the logo.
 
 ## Words of the example trip
 

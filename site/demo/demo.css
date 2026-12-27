@@ -1,6 +1,12 @@
 .demo { max-width: 1160px; margin: 0 auto; padding: 14px 24px 0; }
-.demo div { display: grid; gap: 4px; padding: 12px 16px; border-radius: 14px; background: var(--tint); font-size: 13.5px; line-height: 1.6; }
+.demo div { padding: 10px 16px; border-radius: 14px; background: var(--tint); font-size: 13.5px; line-height: 1.6; }
 .demo p { margin: 0; }
-.demo p[lang="en"] { color: var(--soft); }
 .demo b { margin-right: 10px; color: var(--rust); letter-spacing: .12em; }
+.demo a { white-space: nowrap; }
+html[lang="en"] .demo b { letter-spacing: .04em; }
+html[lang="en"] .demo p[lang="zh-CN"], html:not([lang="en"]) .demo p[lang="en"] { display: none; }
+@media (max-width: 560px) {
+  .demo { padding: 10px 18px 0; }
+  .demo div { padding: 7px 12px; border-radius: 12px; font-size: 12.5px; line-height: 1.5; }
+}
 label[for="files"] { display: none !important; }
