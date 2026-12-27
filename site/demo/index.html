@@ -13,15 +13,16 @@
 <link rel="manifest" href="../manifest.webmanifest">
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="demo.css">
+<script src="lang.js"></script>
 </head>
 <body>
 <aside class="demo"><div>
   <p lang="zh-CN"><b>演示</b>样例旅行在波尔图的一天，由梧桐记做好。<a href="../zh/">关于梧桐记</a> · <a href="https://github.com/yueli901/Sycamo-demo/blob/main/CREDITS.md">照片来源</a></p>
   <p lang="en"><b>Demo</b>A day of the sample trip in Porto, as Sycamo made it. <a href="../">About Sycamo</a> · <a href="https://github.com/yueli901/Sycamo-demo/blob/main/CREDITS.md">Photo credits</a></p>
 </div></aside>
-<header><a href="#/" class="brand"><img src="../assets/wordmark-zh.svg" alt="梧桐记" width="106" height="34"></a><span class="end"><span id="who"></span><button id="lang" type="button" hidden></button></span></header>
+<header><a href="#/" class="brand"><img src="../assets/wordmark-zh.svg" alt="梧桐记" width="106" height="34" data-lang="zh"><img src="../assets/wordmark-en.svg" alt="Sycamo" width="117" height="34" data-lang="en"></a><span class="end"><span id="who"></span><button id="lang" type="button" hidden></button></span></header>
 <div id="job" hidden></div>
-<main id="view"><div class="opening"><img src="../assets/mark.svg" alt="" width="66" height="38"><p class="quiet">正在打开…</p></div></main>
+<main id="view"><div class="opening"><img src="../assets/mark.svg" alt="" width="66" height="38"><p class="quiet" data-lang="zh">正在打开…</p><p class="quiet" data-lang="en">Opening…</p></div></main>
 <script src="demo.js"></script>
 <script src="app.js"></script>
 </body>

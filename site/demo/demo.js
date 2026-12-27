@@ -1,7 +1,7 @@
 "use strict";
 // The pages answered from static files, what the service gave for one day, with the visitor's own version of the
 // share kept in this browser, and the version they make the group's kept beside it in place of the one the demo holds.
-// The visitor's device and what the demo cannot do are said in the pages' language, which app.js sets as it opens.
+// The visitor's device and what the demo cannot do are said in the pages' language, which lang.js sets in their head.
 (() => {
   const root = new URL(document.documentElement.dataset.root, location.href);
   const english = () => document.documentElement.lang === "en";

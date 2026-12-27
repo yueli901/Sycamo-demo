@@ -2,13 +2,10 @@
 const view = document.getElementById("view");
 // Where the service answers, unless the page names another place, as a static copy of the pages does.
 const ROOT = document.documentElement.dataset.root || "/v1/";
-// The pages' language, read as they open: the one a link asks for with ?lang=, else the one chosen on this browser
-// with the switch, else the first of Chinese and English the browser asks for, and English when it asks for neither.
-const LANGS = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ""];
-const CHOSEN_LANG = (() => { try { return localStorage.getItem("lang"); } catch { return null; } })();
-const EN = ([new URLSearchParams(location.search).get("lang"), CHOSEN_LANG].find(l => l === "en" || l === "zh")
-  || LANGS.map(l => String(l).toLowerCase().slice(0, 2)).find(l => l === "zh" || l === "en") || "en") === "en";
+// The pages' language, which lang.js set in their head.
+const EN = document.documentElement.lang === "en";
 const say = (zh, en) => (EN ? en : zh);
+const LANGS = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ""];
 // English dates as the browser's region writes them. A region whose English the browser does not know reads as the
 // English of Europe, which puts the day before the month as nearly every region does, rather than as American English.
 const REGION = LANGS.map(l => { try { return new Intl.Locale(l).region; } catch { return undefined; } }).find(Boolean);
@@ -67,6 +64,7 @@ const PLAIN = [
   [/^there is a trip of that name$/, "There is a trip with that short name already."],
   [/^you have started as many trips as you may$/, "You have started as many trips as you can."],
   [/^a trip is a-z, 0-9 and dashes, at most 40$/, "A short name has only a to z, 0 to 9 and dashes, at most 40."],
+  [/^lang is en or zh$/, "The language is English or Chinese."],
   [/^the time zone is not an IANA zone such as Europe\/Lisbon$/, "Write the time zone as a region and a city, such as Europe/London."],
   [/^members map short names to the names the book prints$/, "Write the travellers as short name=name, such as a=Sam, b=Alex."],
   [/^the owner of a trip leaves it by removing it$/, "The organiser of a trip leaves it by deleting it."],
@@ -152,21 +150,9 @@ const KIND = say({browser: "浏览器", phone: "手机", computer: "电脑"}, {b
 // A pairing code, ten of the capitals and digits that no one takes for one another.
 const PAIRED = /^[A-HJKMNP-Z2-9]{10}$/;
 
-// The page around the views in the pages' language, with the switch to the other one, which this browser remembers.
-// The title in English is the one the page names, as the demo does, else the product's name. The manifest in English
-// is also the one the page names, which only the service's page does, so that a copy of the pages keeps its own.
+// The switch to the other language, which this browser remembers.
 (() => {
-  const page = document.documentElement, brand = document.querySelector(".brand img"), other = document.getElementById("lang");
-  page.lang = say("zh-CN", "en");
-  if (EN) {
-    document.title = page.dataset.titleEn || "Sycamo";
-    brand.src = brand.getAttribute("src").replace("wordmark-zh.svg", "wordmark-en.svg");
-    brand.alt = "Sycamo";
-    brand.width = 117;
-    const manifest = document.querySelector('link[rel="manifest"][data-en]'), opening = document.querySelector(".opening p");
-    if (manifest) manifest.href = manifest.dataset.en;
-    if (opening) opening.textContent = "Opening…";
-  }
+  const other = document.getElementById("lang");
   other.textContent = say("English", "中文");
   other.lang = say("en", "zh-CN");
   other.hidden = false;
@@ -325,7 +311,8 @@ async function trips() {
       if (k && v) members[k] = v;
     }
     try {
-      const t = await post("trips", {trip: f.get("trip"), title: f.get("title"), city: f.get("city"), zone: f.get("zone") || null, members});
+      const t = await post("trips", {trip: f.get("trip"), title: f.get("title"), city: f.get("city"), zone: f.get("zone") || null, members,
+        lang: EN ? "en" : "zh"});
       location.hash = "#/trip/" + t.trip;
     } catch (err) { document.getElementById("msg").textContent = why(err); }
   };
@@ -391,7 +378,7 @@ const waits = t => Boolean(t.preparing && t.prepare_makes_days);
 function cards(name, t) {
   const days = t.dates.map(d => {
     const made = t.days[d], src = made && !t.withheld ? face(name, d, made) : "", now = doing(t, d);
-    const tag = now || (made && stale(made) ? (waits(t) ? say("整理好就重做", "Made again once sorted") : say("要重做", "Out of date")) : "");
+    const tag = now || (made && stale(made, t) ? (waits(t) ? say("整理好就重做", "Made again once sorted") : say("要重做", "Out of date")) : "");
     return `<a class="card" href="#/day/${esc(name)}/${d}">${src ? `<img class="picture" loading="lazy" src="${esc(src)}" alt="">`
         : `<div class="picture empty">${now || (made && t.withheld ? say("重新整理以后再看", "Back once sorted again") : waits(t) ? say("整理好就做", "Made once sorted")
           : t.role === "viewer" ? say("还没做", "Not made yet") : say("点开做这一天", "Open to make this day"))}</div>`}
@@ -435,6 +422,9 @@ const held = t => !t.withheld || !t.prepared ? "" : t.preparing
     "An original was withdrawn, and the photos are being sorted again without it. Until then, the days made and the book stay closed.")
   : say("撤回了原片，要再整理一次。整理好以前，做好的几天和整本书先不打开。",
     "An original was withdrawn, so the photos need sorting again. Until then, the days made and the book stay closed.");
+// The language of the words a trip's pictures and book print beside its own: Chinese for a trip made before trips had one.
+const lang = t => t.lang || "zh";
+const LANG = say({zh: "中文", en: "英文"}, {zh: "Chinese", en: "English"});
 const BOOK = say({"album.pdf": "画册 PDF", "spreads.pdf": "跨页 PDF", "review.html": "选片和改动", "adjustments.html": "调色前后"},
   {"album.pdf": "Album PDF", "spreads.pdf": "Spreads PDF", "review.html": "Picks and changes", "adjustments.html": "Colour before and after"});
 const books = (name, t) => t.withheld ? "" : t.book.map(f => `<a href="${ROOT}trips/${esc(name)}/book/${f}" target="_blank">${BOOK[f]}</a>`).join(" · ");
@@ -490,6 +480,9 @@ async function trip(name) {
     ${adds ? `<details class="fold" id="originals"><summary>${say("原片", "Originals")}<small>${owns ? say("撤回其中任何一张", "Withdraw any of them") : say("撤回你发的", "Withdraw the ones you sent")}</small></summary><div id="sent"></div></details>` : ""}
     ${adds || t.book.length ? `<details class="fold"><summary>${adds ? say("设置和整本书", "Settings and the book") : say("整本书", "The book")}</summary>
       ${adds ? `<label>${say("这台设备的名字（相机、手机甲……，同一台设备一直用同一个名字）", "This device's name (camera, phone-a…, the same name for the same device every time)")}</label><input id="device" value="${esc(deviceName)}" placeholder="camera">` : ""}
+      ${adds ? `<label>${say("封面、组图和整本书上印的字", "The words printed on the covers, the carousel and the book")}</label>${owns
+        ? `<select id="printed"><option value="zh"${lang(t) === "zh" ? " selected" : ""}>中文</option><option value="en"${lang(t) === "en" ? " selected" : ""}>English</option></select>
+          <p class="quiet" id="printedmsg"></p>` : `<p class="quiet">${LANG[lang(t)]}</p>`}` : ""}
       <div class="row">${owns ? `<button id="make" class="light"${t.prepared && !t.withheld ? "" : " disabled"}>${say("做整本书", "Make the book")}</button>` : ""}<span id="book">${books(name, t)}</span></div>
       ${adds && t.jobs.length ? `<table><tr><th>${say("最近的任务", "Recent jobs")}</th><th>${say("结果", "Result")}</th><th>${say("用时", "Time")}</th></tr>${t.jobs.map(j => `<tr><td>${esc(j.kind)} ${esc(j.options && j.options.date || "")}</td><td>${esc(j.state)}${j.exit ? " · " + j.exit : ""}</td><td>${j.seconds ? j.seconds + say(" 秒", " s") : ""}</td></tr>`).join("")}</table>` : ""}
       ${owns ? `<div class="row"><button id="drop" class="light danger">${say("删除这趟旅行", "Delete this trip")}</button></div>` : ""}
@@ -557,6 +550,19 @@ async function trip(name) {
   }
   if (owns) {
     $("make").onclick = async () => watch(await post(`trips/${name}/make`), () => route());
+    let printed = lang(t);
+    $("printed").onchange = async e => {
+      const chosen = e.target.value;
+      e.target.disabled = true;
+      try {
+        await post(`trips/${name}/lang`, {lang: chosen});
+        printed = chosen;
+        $("printedmsg").textContent = say("改好了。以后做的每一天和整本书都用它，已经做好的几天重做以后才换。",
+          "Changed. Each day and the book made from now on use it, and a day made already changes once it is made again.");
+        update(await api("trips/" + name));
+      } catch (err) { e.target.value = printed; $("printedmsg").textContent = say("没改成：", "Not changed: ") + why(err); }
+      e.target.disabled = false;
+    };
     $("drop").onclick = async () => {
       const typed = prompt(say(`删除以后，这趟旅行的原片、做好的每一天和整本书都没有了，找不回来。确定要删，就输入它的标题“${t.title}”。`,
         `Deleting this trip deletes its originals, every day made and the book, for good. To delete it, type its title, “${t.title}”.`));
@@ -608,9 +614,11 @@ async function trip(name) {
   track(t, update);
 }
 
-function stale(made) {
+// Whether a day of a trip was made before what it shows changed, and what changed.
+function stale(made, t) {
   const since = [made.photos_since ? say(`又收到 ${made.photos_since} 张照片`, `${many(made.photos_since, "more photo")} arrived`)
-    : made.scan_since ? say("照片重新整理过", "the photos were sorted again") : "", made.story_since ? say("改过故事", "it was edited") : ""].filter(Boolean);
+    : made.scan_since ? say("照片重新整理过", "the photos were sorted again") : "", made.story_since ? say("改过故事", "it was edited") : "",
+    made.lang && lang(t) !== made.lang ? say("改了印的字的语言", "the language of its words was changed") : ""].filter(Boolean);
   return since.length ? say(`做好以后${since.join("，")}。住处的保护和组图都可能变了，重做这一天再分享。`,
     `Since it was made, ${since.join(" and ")}. What it hides of where you stay and its carousel may have changed: make the day again before sharing it.`) : "";
 }
@@ -804,9 +812,9 @@ async function day(name, date) {
           ${lines && (can || record.picks.some(p => p.caption)) ? `<details class="fold near"><summary>${say("每张照片写一句<small>印在它那一页上，不写就印地名或城市</small>",
             "A line for each photo<small>Printed on its page, or the place or city when left empty</small>")}</summary><div class="captions">${lines}</div></details>` : ""}
           <button id="retitle" class="small" hidden>${say("保存文字，重做这一天", "Save the words and make the day again")}</button></div>
-        <div class="notice" id="remade"${doing(t, date) || stale(made) ? "" : " hidden"}>${doing(t, date) ? `<span>${stage(t, date) === "running" ? say("正在重做这一天", "Making this day again")
+        <div class="notice" id="remade"${doing(t, date) || stale(made, t) ? "" : " hidden"}>${doing(t, date) ? `<span>${stage(t, date) === "running" ? say("正在重做这一天", "Making this day again")
           : say("这一天排队重做", "This day is queued to be made again")}${say("，做好以后在这里换成新的。", ". The new one takes its place here once it is made.")}</span>`
-          : stale(made) ? `<span>${stale(made)}</span>${waits(t) || !can ? "" : `<button id="redo" class="small">${say("重做这一天", "Make the day again")}</button>`}` : ""}</div>
+          : stale(made, t) ? `<span>${stale(made, t)}</span>${waits(t) || !can ? "" : `<button id="redo" class="small">${say("重做这一天", "Make the day again")}</button>`}` : ""}</div>
         <h3>${say("封面", "Cover")}</h3><div class="strip" id="covers"></div>
         <h3>${say("样式", "Look")}</h3><div class="strip" id="looks"></div>
         <h3>${say("页面<small>点一下隐藏或放回，按住拖动换顺序</small>", "Pages<small>Tap to hide or bring back, hold and drag to reorder</small>")}</h3><div class="pages" id="pages"></div>
