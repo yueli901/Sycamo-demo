@@ -42,6 +42,10 @@ Every day shown in both was made by the application itself from freely licensed 
 2. **It finds the day.** It splits each day into moments, keeps the best frame of every burst, levels and develops each photograph, and picks up to nine that tell the day, no two alike. Small models do all of it.
 3. **Post it, or change it.** The day opens on the phone as it will be posted. Swap a photograph, choose another cover or look, rewrite a line, then save the pages and the movie to Photos.
 
+## Privacy
+
+No photograph or word goes to an AI company or a large language model. The models that do the work run on the server that runs Sycamo. Nothing anyone sends is sold, given to anyone else to use or used to train a model, and nothing is tracked, so there is no consent form and no cookie banner. The [privacy policy](https://yueli901.github.io/Sycamo-demo/privacy/) says what the trial keeps and for how long.
+
 ## Where it stands
 
 Sycamo is in private testing with invited travellers. The iPhone app is not yet on the App Store.

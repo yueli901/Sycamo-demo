@@ -104,7 +104,8 @@ const plain = text => {
 // Why something failed, as the service or the browser said it.
 const why = err => (EN ? plain(err.message) : err.message);
 // Why a call to the service failed: as the service said, or that the connection dropped when no answer came.
-const cause = err => (err.status ? why(err) : say("网络断了", "The connection dropped."));
+const DROPPED = say("网络断了", "The connection dropped.");
+const cause = err => (err.status ? why(err) : DROPPED);
 const SWITCHES = say({travellers: ["认出旅伴", "按标过的脸认出谁是旅伴，下面几条都要用到"], held: ["放下路人和物件", "主角是路人、只拍了食物或物件的照片不进精选"],
   shot: ["同一镜头只留一张", "同样的旅伴十秒之内只留一张"], smile: ["看笑容", "旅伴笑得越开心，照片分越高"],
   lead: ["自动选主图", "挑一张旅伴都笑着的照片或一张空镜做海报主图"], food: ["美食页", "没进精选的食物照片拼成一张，放在组图最后，排叙事顺序时放在收尾那张之前"],
@@ -170,8 +171,9 @@ const PAIRED = /^[A-HJKMNP-Z2-9]{10}$/;
 })();
 
 const SIGNED_OUT = say("需要登录", "Sign-in needed");
+// A call that got no answer says that the connection dropped, as an original sent does.
 async function api(path, options = {}) {
-  const r = await fetch(ROOT + path, {credentials: "same-origin", ...options});
+  const r = await fetch(ROOT + path, {credentials: "same-origin", ...options}).catch(() => { throw new Error(DROPPED); });
   if (r.status === 401) { signIn(); throw new Error(SIGNED_OUT); }
   const kind = r.headers.get("Content-Type") || "";
   const data = kind.startsWith("application/json") && r.status !== 204 ? await r.json() : null;
@@ -275,6 +277,11 @@ function unread(box, text, again) {
   box.hidden = false;
   const button = box.querySelector(".unread button");
   button.onclick = () => { button.disabled = true; again(); };
+}
+// A failure said in its place, a refusal of the service as it is, as the website's demo gives, and a call that got no
+// answer, or failed on the service, with a way to try again.
+function failure(box, text, err, again) {
+  if (err.status && err.status < 500) { box.textContent = text; box.hidden = false; } else unread(box, text, again);
 }
 
 // The polls of a trip and of its jobs that failed in a row, which a line at the foot of the window says from the third
@@ -394,7 +401,7 @@ function sendFile(url, file, progress) {
       try { said = JSON.parse(said).error || said; } catch {}
       no(Object.assign(new Error(said), {status: x.status}));
     };
-    x.onerror = () => no(new Error(say("网络断了", "The connection dropped.")));
+    x.onerror = () => no(new Error(DROPPED));
     x.send(file);
   });
 }
@@ -402,10 +409,17 @@ function sendFile(url, file, progress) {
 async function upload(trip, files, deviceName, done) {
   // With accounts the service keeps a person's originals under their id and the name of the device.
   const roll = accounts() ? me.person + "." + deviceName : deviceName;
-  const have = new Set((await api(`trips/${trip}/files`)).map(f => f.device + "/" + f.name + "/" + f.size));
+  const bar = document.getElementById("up"), msg = document.getElementById("upmsg");
+  // The originals the trip holds already are not sent again, so nothing is sent until they are read.
+  const listed = await api(`trips/${trip}/files`).catch(err => err);
+  if (listed instanceof Error) {
+    if (listed.message === SIGNED_OUT || !msg.isConnected) return;
+    return failure(msg, say(`没读到这趟旅行已有的原片，一张也没传：${cause(listed)}。`, `The trip's originals could not be read, so nothing was sent: ${cause(listed)}`),
+      listed, () => upload(trip, files, deviceName, done));
+  }
+  const have = new Set(listed.map(f => f.device + "/" + f.name + "/" + f.size));
   const todo = [...files].filter(f => !have.has(roll + "/" + f.name + "/" + f.size));
   const total = todo.reduce((a, f) => a + f.size, 0) || 1, sent = new Map();
-  const bar = document.getElementById("up"), msg = document.getElementById("upmsg");
   let next = 0, finished = 0, failed = 0, full = "";
   const show = () => {
     const bytes = [...sent.values()].reduce((a, b) => a + b, 0);
@@ -417,7 +431,7 @@ async function upload(trip, files, deviceName, done) {
     while (next < todo.length) {
       const f = todo[next++];
       try {
-        await sendFile(`${ROOT}trips/${trip}/files?device=${encodeURIComponent(deviceName)}&name=${encodeURIComponent(f.name)}`, f, n => { sent.set(f, n); show(); });
+        await sendFile(`${ROOT}trips/${trip}/files?device=${encodeURIComponent(deviceName)}&name=${encodeURIComponent(f.name)}&again=1`, f, n => { sent.set(f, n); show(); });
         sent.set(f, f.size); finished++;
       } catch (err) {
         failed++; console.warn(f.name, err);
@@ -430,7 +444,7 @@ async function upload(trip, files, deviceName, done) {
   show();
   // Several uploads at once: a far server gives each connection little, and their sum much more.
   await Promise.all([1, 2, 3, 4].map(worker));
-  done(finished);
+  done(finished, failed);
 }
 
 // What the service is doing to a day of a trip: making it, about to, or nothing.
@@ -544,6 +558,7 @@ async function trip(name) {
     <div class="notice" id="held"${held(t) ? "" : " hidden"}>${held(t)}</div>
     ${adds ? `<div class="row"><label class="button" for="files">${say("添加照片", "Add photos")}</label><input id="files" type="file" multiple accept="image/*,video/*,.heic,.heif,.mov,.aae" hidden>
       <button id="prepare" class="light">${t.prepared ? say("重新整理", "Sort again") : say("整理照片", "Sort photos")}</button></div>
+    <p class="quiet" id="unsorted" hidden></p>
     <div id="upbox" hidden><div class="bar"><i id="up"></i></div><p id="upmsg" class="quiet"></p></div>` : ""}
     <p class="quiet progress" id="progress">${progress(t)}</p>
     <h2>${say("每一天", "Days")}</h2><div id="days">${cards(name, t)}</div>
@@ -563,6 +578,7 @@ async function trip(name) {
         ? `<select id="printed"><option value="zh"${lang(t) === "zh" ? " selected" : ""}>中文</option><option value="en"${lang(t) === "en" ? " selected" : ""}>English</option></select>
           <p class="quiet" id="printedmsg"></p>` : `<p class="quiet">${LANG[lang(t)]}</p>`}` : ""}
       <div class="row">${owns ? `<button id="make" class="light"${t.prepared && !t.withheld ? "" : " disabled"}>${say("做整本书", "Make the book")}</button>` : ""}<span id="book">${books(name, t)}</span></div>
+      ${owns ? `<p class="quiet" id="unbooked" hidden></p>` : ""}
       ${adds && t.jobs.length ? `<table><tr><th>${say("最近的任务", "Recent jobs")}</th><th>${say("结果", "Result")}</th><th>${say("用时", "Time")}</th></tr>${t.jobs.map(j => `<tr><td>${esc(j.kind)} ${esc(j.options && j.options.date || "")}</td><td>${esc(j.state)}${j.exit ? " · " + j.exit : ""}</td><td>${j.seconds ? j.seconds + say(" 秒", " s") : ""}</td></tr>`).join("")}</table>` : ""}
       ${owns ? `<div class="row"><button id="drop" class="light danger">${say("删除这趟旅行", "Delete this trip")}</button></div>` : ""}
     </details>` : ""}`;
@@ -595,13 +611,30 @@ async function trip(name) {
         return;
       }
       $("upbox").hidden = false;
-      // Photographs sent are sorted at once, and the service then makes each day that waits.
-      upload(name, e.target.files, d, async sent => {
-        if (sent) await post(`trips/${name}/prepare`).catch(err => { $("upmsg").textContent += say(`，没能整理：${err.message}`, `. Could not sort them: ${why(err)}`); });
-        route();
+      // The photographs chosen are held apart from the field, which may then take the same ones again.
+      const chosen = [...e.target.files];
+      e.target.value = "";
+      // Photographs sent are sorted at once, and the service then makes each day that waits. Once some could not be
+      // sent, or the sorting could not be asked for, the line under the bar stays, and the trip is followed in place.
+      upload(name, chosen, d, async (sent, missed) => {
+        const asked = sent ? await post(`trips/${name}/prepare`).catch(err => err) : null;
+        if (asked instanceof Error && asked.message === SIGNED_OUT) return;
+        if (!missed && !(asked instanceof Error)) return route();
+        if (asked instanceof Error) unsorted(asked);
+        track({...t, preparing: "queued"}, update);
       });
     };
-    $("prepare").onclick = async () => watch(await post(`trips/${name}/prepare`), () => route());
+    // Sorting the photographs again, followed until it ends, or why it could not be asked for, said under the buttons.
+    const sorting = $("unsorted");
+    const unsorted = err => {
+      if (sorting.isConnected) failure(sorting, say(`没能整理照片：${cause(err)}。`, `Could not sort the photos: ${cause(err)}`), err, sort);
+    };
+    const sort = async () => {
+      const job = await post(`trips/${name}/prepare`).catch(err => err);
+      if (!(job instanceof Error)) { sorting.hidden = true; return watch(job, () => route()).catch(() => {}); }
+      if (job.message !== SIGNED_OUT) unsorted(job);
+    };
+    $("prepare").onclick = sort;
     // The originals the caller may withdraw, each photograph once with its files, read when the fold opens.
     const sent = $("sent"), originals = $("originals");
     const list = async () => {
@@ -614,12 +647,8 @@ async function trip(name) {
           <td><button class="small light" data-sha="${esc(fs[0].sha256)}" data-names="${esc(fs.map(f => f.name).join(say("、", ", ")))}">${say("撤回", "Withdraw")}</button></td></tr>`).join("")}</table></details>`).join("")
         || `<p class="quiet">${owns ? say("这趟旅行还没有原片。", "This trip has no originals yet.") : say("你还没有发原片到这趟旅行。", "You have not sent this trip any originals yet.")}</p>`;
     };
-    // A refusal, as on the website's demo, is said as it is, and a call that got no answer or failed on the service is
-    // said with a way to try again.
     const read = () => list().catch(err => {
-      if (err.message === SIGNED_OUT) return;
-      const text = say(`没读到原片：${cause(err)}。`, `Could not read the originals: ${cause(err)}`);
-      if (err.status && err.status < 500) sent.textContent = text; else unread(sent, text, read);
+      if (err.message !== SIGNED_OUT) failure(sent, say(`没读到原片：${cause(err)}。`, `Could not read the originals: ${cause(err)}`), err, read);
     });
     originals.ontoggle = () => { if (originals.open) read(); };
     sent.onclick = async e => {
@@ -635,7 +664,16 @@ async function trip(name) {
     };
   }
   if (owns) {
-    $("make").onclick = async () => watch(await post(`trips/${name}/make`), () => route());
+    // The book made, followed until it ends, or why it could not be asked for, said under its button.
+    const booking = $("unbooked");
+    const book = async () => {
+      const job = await post(`trips/${name}/make`).catch(err => err);
+      if (!(job instanceof Error)) { booking.hidden = true; return watch(job, () => route()).catch(() => {}); }
+      if (job.message !== SIGNED_OUT && booking.isConnected) {
+        failure(booking, say(`没能做书：${cause(job)}。`, `Could not make the book: ${cause(job)}`), job, book);
+      }
+    };
+    $("make").onclick = book;
     let printed = lang(t);
     $("printed").onchange = async e => {
       const chosen = e.target.value;
@@ -1330,25 +1368,26 @@ async function day(name, date) {
     $("swapgo").disabled = false;
   };
   $("swapno").onclick = () => swapper.close();
-  // What a change of the day's words names as the story it changes: what the day shown read of it, until a change from
-  // this page is saved, and from then on what the service holds, read again once the day could not be made again with
-  // the change, or when the next one is sent. A swap names what the day shown read, as it sends all the day's picks.
-  let digest = record.story;
-  const reread = () => api(`trips/${name}/days/${date}/story`).then(found => (digest = found.base));
+  // What a change of the day's words names as the story it changes, which is what the day as the page shows it read of
+  // the story. That is what the day shown read, then what the service answers a change from this page with, which is
+  // that reading with the change and nothing else, or, after a change elsewhere, what the day read along with the words
+  // that the fields then show. A swap names what the day shown read, as it sends all the day's picks.
+  let digest = record.story || null;
   // The day is made again for everyone with these photographs as its picks, named by their SHA-256, and the share
   // keeps its order and its pages left out, with the new photograph's page where the old one's stood.
   $("swapgo").onclick = async () => {
     const out = swapper.dataset.page, taken = taking;
     swapper.close();
     writes++;
+    let saved;
     try {
-      await post(`trips/${name}/days/${date}/story`, {picks: record.picks.map(p => p.sha256 === out ? taken : p.sha256), base: record.story});
+      saved = await post(`trips/${name}/days/${date}/story`, {picks: record.picks.map(p => p.sha256 === out ? taken : p.sha256), base: record.story});
     } catch (err) {
       note.textContent = elsewhere(err) ? say("这一天刚在别处改过，没换成，等它重新做好后再换。", "This day was just changed elsewhere, so the photo was not swapped. Swap it once the day is made again.")
         : say("没换成：", "Not swapped: ") + why(err);
       return;
     } finally { writes--; }
-    shared = true; swapped = [out, taken]; digest = null;
+    shared = true; swapped = [out, taken]; digest = saved?.base || null;
     note.textContent = say("换上了，这一天正在为大家重做。", "Swapped for everyone. The day is being made again for everyone.");
     clearTimeout(timer); timer = null;
     const given = standing(), count = ++changes;
@@ -1495,28 +1534,82 @@ async function day(name, date) {
     e.preventDefault();
     if (!retitle.hidden) retitle.click(); else e.target.blur();
   };
+  // A field's words as the service reads them for the day, where a city that is the trip's shows as none, as the day's
+  // own does.
+  const wordsOf = (found, f) => {
+    const words = (f.dataset.sha ? (found.captions || {})[f.dataset.sha] : found[f.dataset.key]) || "";
+    return f.dataset.key === "city" && words === t.city ? "" : words;
+  };
+  // The day's words as the story holds them now, shown in each field but one that holds words typed since, which keeps
+  // them, and read with what the day reads of the story, which a change names from then on. It gives the fields whose
+  // words the service holds otherwise than before, or why they could not be read.
+  async function stand() {
+    const found = await api(`trips/${name}/days/${date}/story`).catch(err => err);
+    if (found instanceof Error || !strip.isConnected) return found;
+    const moved = fields.filter(f => wordsOf(found, f) !== f.dataset.held);
+    for (const f of fields) {
+      const now = wordsOf(found, f);
+      if (f.value.trim() === f.dataset.held && f.value !== now) { f.value = now; f.closest("details")?.setAttribute("open", ""); }
+      f.dataset.held = now;
+    }
+    digest = found.base;
+    offer();
+    if (retitle.hidden) sessionStorage.removeItem(draft);
+    return moved;
+  }
+  // What the note adds while words typed are kept over the day's words as they stand.
+  const yours = () => (retitle.hidden ? "" : say("你写的还留在原处，看一眼再存。", " Yours are kept in their fields. Look over them, then save."));
+  // Once the day changed elsewhere, it shows as it is now, with the words typed over it, and says so. When it could not
+  // be read, the note says so, with a way to try again.
+  const reshow = async () => {
+    const moved = await stand();
+    if (!strip.isConnected || moved instanceof Error && moved.message === SIGNED_OUT) return;
+    retitle.disabled = false;
+    if (!(moved instanceof Error)) {
+      note.textContent = say("这一天刚在别处改过，这里换上了它现在的字。", "This day was just changed elsewhere, so its words now show as they stand.") + yours();
+      return;
+    }
+    failure(note, say(`这一天刚在别处改过，它现在的字没读到：${cause(moved)}。你写的还留在原处。`,
+      `This day was just changed elsewhere, and its words as they stand could not be read: ${cause(moved)} Yours are kept in their fields.`), moved, reshow);
+  };
   // The words typed are saved, unless the service holds them already, and the day is made again with them. When it
-  // could not be, the words stay in their fields and the button may be pressed again, from what the service holds then.
-  retitle.onclick = async () => {
+  // could not be, the words stay in their fields and the button may be pressed again, which names what the day read
+  // with the words saved, so that a change made elsewhere since is refused rather than undone.
+  const reword = async () => {
     retitle.disabled = true;
+    // A day whose record names no reading of the story, as one made before records did, shows its words as they stand
+    // before any is sent, and sends them at once when none shows otherwise than before.
+    if (untold().length && !digest) {
+      const moved = await stand();
+      if (!strip.isConnected || moved instanceof Error && moved.message === SIGNED_OUT) return;
+      if (moved instanceof Error || moved.length) {
+        retitle.disabled = false;
+        if (moved instanceof Error) return failure(note, say("文字没存上：", "The words were not saved: ") + cause(moved), moved, reword);
+        note.textContent = say("这里换上了这一天现在的字。", "The day's words now show as they stand.") + yours();
+        return;
+      }
+    }
     if (untold().length) {
       const told = {}, lines = {}, sent = untold().map(f => [f, f.value.trim()]);
       for (const [f, words] of sent) {
         if (f.dataset.sha) lines[f.dataset.sha] = words; else told[f.dataset.key] = words;
       }
       const said = Object.keys(lines).length ? {...told, captions: lines} : told;
+      let saved;
       try {
-        await post(`trips/${name}/days/${date}/story`, {...said, base: digest || await reread()});
+        saved = await post(`trips/${name}/days/${date}/story`, {...said, base: digest});
       } catch (err) {
-        if (elsewhere(err)) sessionStorage.setItem(draft, JSON.stringify(said));
-        note.textContent = elsewhere(err) ? say("这一天刚在别处改过，你写的字还留着，等它重新做好后看一眼再存。",
-          "This day was just changed elsewhere. Your words are kept here: look over them once the day is made again, then save.")
-          : say("文字没存上：", "The words were not saved: ") + cause(err);
+        if (!strip.isConnected) return;
+        if (elsewhere(err)) {
+          sessionStorage.setItem(draft, JSON.stringify(said));
+          return reshow();
+        }
+        note.textContent = say("文字没存上：", "The words were not saved: ") + cause(err);
         retitle.disabled = false;
         return;
       }
       for (const [f, words] of sent) f.dataset.held = words;
-      digest = null;
+      digest = saved?.base || null;
       sessionStorage.removeItem(draft);
       shared = true;
     }
@@ -1525,8 +1618,20 @@ async function day(name, date) {
     if (job.state === "done" || job.message === SIGNED_OUT || !strip.isConnected) return;
     note.textContent = say("文字存好了，但重做这一天时出了问题：", "The words are saved for everyone, but something went wrong making the day again: ")
       + (job instanceof Error ? cause(job) : ended(job));
-    await reread().catch(() => { digest = null; });
     retitle.disabled = false;
+  };
+  retitle.onclick = reword;
+  // Words typed that the service does not hold stay under the day when the page is drawn again in place, as when the
+  // day is made again, and come back into their fields over the day as it is then.
+  keepWords = () => {
+    const kept = {}, lines = {};
+    for (const f of untold()) {
+      if (f.dataset.sha) lines[f.dataset.sha] = f.value.trim(); else kept[f.dataset.key] = f.value.trim();
+    }
+    if (Object.keys(lines).length) kept.captions = lines;
+    if (!Object.keys(kept).length) return false;
+    sessionStorage.setItem(draft, JSON.stringify(kept));
+    return true;
   };
   // A day made again changes it for everyone, which the line before each button that does it says.
   const remake = () => build(name, date).catch(() => {});
@@ -1578,7 +1683,11 @@ async function day(name, date) {
   upcoming();
   remaking(choice.remaking);
   if (choice.recheck) note.textContent = say("之前存的页面对不上重做后的这一天，请再看一遍要哪几页。", "The pages saved before no longer match the day as made again. Check which pages you want.");
-  else if (!retitle.hidden) note.textContent = say("上次没存上的字还在这里，看一眼再存。", "The words that were not saved last time are still here. Look over them, then save.");
+  else if (!retitle.hidden) {
+    note.textContent = carried ? say("这一天重新做好了，你写了还没存的字留在原处，看一眼再存。",
+      "This day has been made again. The words you typed and have not saved are kept in their fields. Look over them, then save.")
+      : say("上次没存上的字还在这里，看一眼再存。", "The words that were not saved last time are still here. Look over them, then save.");
+  }
   const landing = sessionStorage.getItem(`at:${name}/${date}`);
   if (landing) {
     sessionStorage.removeItem(`at:${name}/${date}`);
@@ -1685,10 +1794,15 @@ async function account() {
 }
 
 let opened = "";
+// What keeps the studio's words typed and not saved under the day when it is drawn again in place, as when the day is
+// made again, and whether it kept any, which the day then says.
+let keepWords = null, carried = false;
 async function route() {
   clearTimeout(ticking);
   tracking++;
   heard();
+  carried = Boolean(keepWords && location.hash === opened && keepWords());
+  keepWords = null;
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
   try {
     if (parts[0] === "join" && parts[1]) return await join(parts[1]);
@@ -1702,10 +1816,12 @@ async function route() {
     if (location.hash !== opened) scrollTo(0, 0);
     opened = location.hash;
   } catch (err) {
+    // What could not be opened is said with a way to load it again.
     if (err.message !== SIGNED_OUT) {
-      view.innerHTML = `<p class="quiet">${err.status === 410 ? say("这趟旅行撤回了原片，这一天正在不带它重新做，过一会儿再打开。",
+      view.innerHTML = `<p class="quiet" id="failed"></p>`;
+      unread(document.getElementById("failed"), err.status === 410 ? say("这趟旅行撤回了原片，这一天正在不带它重新做，过一会儿再打开。",
         "Originals were withdrawn from this trip, and this day is being made again without them. Open it again in a while.")
-        : say("出错了：", "Something went wrong: ") + esc(why(err))}</p>`;
+        : say(`出错了：${why(err)}。`, `Something went wrong: ${why(err)}`), () => route());
     }
   }
 }

@@ -202,7 +202,7 @@ Sycamo made the pictures in this repository from the photographs below, all free
 - Author: Norbert Nagel
 - Licence: [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)
 - Changes: Saved again in sRGB, at a smaller size and without its original metadata, then set by Sycamo into the pictures below.
-- Appears in: `site/assets/covers/film.webp`, `site/assets/covers/quiet.webp`, `site/assets/looks/exif.webp`, `site/assets/looks/magazine.webp`, `site/assets/og.jpg`
+- Appears in: `site/assets/covers/film.webp`, `site/assets/covers/quiet.webp`, `site/assets/looks/magazine.webp`, `site/assets/og.jpg`
 
 ### [07-17-2012 - Emborio - Emporio - Santorini - Greece - 23](https://commons.wikimedia.org/wiki/File:07-17-2012_-_Emborio_-_Emporio_-_Santorini_-_Greece_-_23.jpg)
 
