@@ -1,0 +1,18 @@
+[
+ {
+  "trip": "example",
+  "title": "里斯本与波尔图",
+  "city": "Lisboa · Porto",
+  "zone": "Europe/Lisbon",
+  "country": "Portugal",
+  "created": "2026-12-27T02:52:10+00:00",
+  "photos": 41,
+  "devices": {
+   "camera": 27,
+   "phone-a": 4,
+   "phone-b": 10
+  },
+  "prepared": true,
+  "prepare_makes_days": true
+ }
+]
