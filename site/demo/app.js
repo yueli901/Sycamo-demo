@@ -69,8 +69,8 @@ const PLAIN = [
   [/^members map short names to the names the book prints$/, "Write the travellers as short name=name, such as a=Sam, b=Alex."],
   [/^the owner of a trip leaves it by removing it$/, "The organiser of a trip leaves it by deleting it."],
   [/^no original of yours in the trip has that SHA-256$/, "That original is not yours, or it is no longer in the trip."],
-  [/^an original was withdrawn from the trip since this was made: it is being made again without it$/,
-    "An original was withdrawn from this trip, so this is being made again without it."],
+  [/^a photograph left the trip since this was made: it is being made again without it$/,
+    "A photo is no longer shown to everyone in this trip, so this is being made again without it."],
   [/^prepare the trip first$/i, "Sort the trip's photos first."],
   [/^the trip has no photographs yet$/i, "The trip has no photos yet."],
   [/^make the day first$/, "Make the day first."],
@@ -333,12 +333,13 @@ function pending(id) {
   };
   const draw = r => {
     const role = () => ROLE[r.role] || r.role, by = () => (r.way === "code" ? clock(r.until) : timed(r.until));
-    $("state").textContent = DECIDED[r.state];
+    const who = r.owner || say("发起人", "the organiser");
+    $("state").textContent = r.state === "waiting" && r.owner ? say(`等 ${r.owner} 同意`, `Waiting for ${r.owner}`) : DECIDED[r.state];
     $("told").innerHTML = (r.state === "waiting" ? `<span class="pie unknown" role="progressbar" aria-valuetext="${DECIDED.waiting}"></span>` : "") + esc({
-      waiting: () => say(`你在 ${timed(r.asked)} 请求以${role()}的身份加入。发起人回应了，这一页会告诉你。到 ${by()} 还没人回应，请求就作废了。`,
-        `You asked at ${timed(r.asked)} to join as a ${role().toLowerCase()}. This page tells you when the organiser answers. If nobody answers by ${by()}, the request lapses.`),
+      waiting: () => say(`你在 ${timed(r.asked)} 请求以${role()}的身份加入${r.owner ? `${r.owner}的旅行` : ""}。${who}回应了，这一页会告诉你。到 ${by()} 还没人回应，请求就作废了。`,
+        `You asked at ${timed(r.asked)} to join ${r.owner ? `${r.owner}'s trip ` : ""}as a ${role().toLowerCase()}. This page tells you when ${who} answers. If nobody answers by ${by()}, the request lapses.`),
       approved: () => say(`你以${role()}的身份加入了这趟旅行。`, `The organiser let you in as a ${role().toLowerCase()}.`),
-      declined: () => say("发起人没有让你加入。想再试的话，请发起人再给你一个链接或加入码。", "The organiser did not let you in. To try again, ask them for a new link or join code."),
+      declined: () => say(`${who}没有让你加入。想再试的话，请${who}再给你一个链接或加入码。`, `${r.owner || "The organiser"} did not let you in. To try again, ask them for a new link or join code.`),
       lapsed: () => say(`到 ${by()} 还没人回应，这次请求作废了。想再试的话，请发起人再给你一个加入码或链接。`,
         `Nobody answered by ${by()}, so the request lapsed. To try again, ask the organiser for a new join code or link.`),
       gone: () => say("这个请求撤回了，或者那趟旅行已经删掉了。", "This request was withdrawn, or the trip was deleted.")}[r.state]());
@@ -439,6 +440,21 @@ function report(box, text, on, p, lead = "") {
   step.classList.toggle("bare", !what.textContent);
   box.hidden = !text && !on;
 }
+// The pages of a day drawn so far while the day is made, as small copies, each added once, so that a poll fetches
+// only the new ones. A page that will not load stays hidden rather than being fetched again at every poll.
+function sofar(box, name, date, files) {
+  const have = new Set([...box.children].map(img => img.dataset.file));
+  const shown = () => { box.hidden = ![...box.children].some(img => !img.hidden); };
+  for (const file of files || []) {
+    if (have.has(file)) continue;
+    const img = Object.assign(document.createElement("img"), {alt: "", decoding: "async"});
+    img.dataset.file = file;
+    img.onerror = () => { img.hidden = true; shown(); };
+    img.src = `${ROOT}trips/${encodeURIComponent(name)}/days/${date}/drawing/${file}?small=1`;
+    box.append(img);
+  }
+  shown();
+}
 // A job's line at the foot of the window, with its pie while it waits or runs and where it says it is, which goes a
 // while after the job ends.
 let hiding;
@@ -486,7 +502,7 @@ async function trips() {
     if (!t.prepared) return "";
     const found = await api("trips/" + encodeURIComponent(t.trip)).catch(err => err);
     if (found instanceof Error) return found;
-    const date = !found.withheld && Object.keys(found.days)[0];
+    const date = !found.withheld && Object.keys(found.days).at(-1);
     return date ? face(t.trip, date, found.days[date]) : "";
   }));
   const unknown = faces.filter(f => f instanceof Error);
@@ -549,7 +565,7 @@ function sendFile(url, file, progress) {
   });
 }
 
-async function upload(trip, files, deviceName, done) {
+async function upload(trip, files, deviceName, visible, done) {
   // With accounts the service keeps a person's originals under their id and the name of the device.
   const roll = accounts() ? me.person + "." + deviceName : deviceName;
   const bar = document.getElementById("up"), msg = document.getElementById("upmsg");
@@ -558,7 +574,7 @@ async function upload(trip, files, deviceName, done) {
   if (listed instanceof Error) {
     if (listed.message === SIGNED_OUT || !msg.isConnected) return;
     return failure(msg, say(`没读到这趟旅行已有的原片，一张也没传：${cause(listed)}。`, `The trip's originals could not be read, so nothing was sent: ${cause(listed)}`),
-      listed, () => upload(trip, files, deviceName, done));
+      listed, () => upload(trip, files, deviceName, visible, done));
   }
   const have = new Set(listed.map(f => f.device + "/" + f.name + "/" + f.size));
   const todo = [...files].filter(f => !have.has(roll + "/" + f.name + "/" + f.size));
@@ -574,7 +590,8 @@ async function upload(trip, files, deviceName, done) {
     while (next < todo.length) {
       const f = todo[next++];
       try {
-        await sendFile(`${ROOT}trips/${trip}/files?device=${encodeURIComponent(deviceName)}&name=${encodeURIComponent(f.name)}&again=1`, f, n => { sent.set(f, n); show(); });
+        await sendFile(`${ROOT}trips/${trip}/files?device=${encodeURIComponent(deviceName)}&name=${encodeURIComponent(f.name)}&again=1${visible === "author" ? "&visible=author" : ""}`,
+          f, n => { sent.set(f, n); show(); });
         sent.set(f, f.size); finished++;
       } catch (err) {
         failed++; console.warn(f.name, err);
@@ -606,7 +623,8 @@ const parted = parts => {
 function cards(name, t) {
   const days = t.dates.map(d => {
     const made = t.days[d], src = made && !t.withheld ? face(name, d, made) : "", now = doing(t, d);
-    const tag = now || (made && stale(made, t) ? (waits(t) ? say("整理好就重做", "Made again once sorted") : say("要重做", "Out of date")) : "");
+    const tag = now || (made && stale(made, t) ? (waits(t) ? say("整理好就重做", "Made again once sorted") : say("要重做", "Out of date"))
+      : made && made.waits ? say("图片等原片", "Pictures wait for originals") : "");
     return `<a class="card" href="#/day/${esc(name)}/${d}">${src ? `<img class="picture" loading="lazy" src="${esc(src)}" alt="">`
         : `<div class="picture empty">${now || (made && t.withheld ? say("重新整理以后再看", "Back once sorted again") : waits(t) ? say("整理好就做", "Made once sorted")
           : t.role === "viewer" ? say("还没做", "Not made yet") : say("点开做这一天", "Open to make this day"))}</div>`}
@@ -727,7 +745,7 @@ async function trip(name) {
     : [[]];
   invites ||= [];
   asked ||= [];
-  const names = Object.fromEntries(people.map(p => [p.person, p.name]));
+  const names = Object.fromEntries(people.map(p => [p.person, p.name])), others = people.some(p => !p.you);
   const folk = () => people.map(p => `<tr><td>${esc(p.name)}${p.you ? say("（你）", " (you)") : ""}</td><td>${ROLE[p.role] || esc(p.role)}</td><td>${p.role !== "owner" && (owns || p.you)
     ? `<button class="small light" data-out="${esc(p.person)}">${p.you ? say("离开这趟旅行", "Leave this trip") : say("移出", "Remove")}</button>` : ""}</td></tr>`).join("");
   const folks = () => say(`${people.length} 位`, many(people.length, "person", "people")) + (asked.length ? say(` · ${asked.length} 个请求`, ` · ${asked.length} waiting`) : "");
@@ -746,7 +764,10 @@ async function trip(name) {
     <p class="quiet" id="counts">${counts(t)}</p>
     <div class="notice" id="held"${held(t) ? "" : " hidden"}>${held(t)}</div>
     ${adds ? `<div class="row"><label class="button" for="files">${say("添加照片", "Add photos")}</label><input id="files" type="file" multiple accept="image/*,video/*,.heic,.heif,.mov,.aae" hidden>
-      <button id="prepare" class="light">${t.prepared ? say("重新整理", "Sort again") : say("整理照片", "Sort photos")}</button></div>
+      <button id="prepare" class="light">${t.prepared ? say("重新整理", "Sort again") : say("整理照片", "Sort photos")}</button>
+      ${accounts() ? `<label class="seen">${say("谁能看到", "Seen by")}<select id="audience"><option value="trip">${say("这趟旅行的每个人", "Everyone in the trip")}</option>
+        <option value="author"${others ? "" : " selected"}>${say("只有我", "Only me")}</option></select></label>` : ""}</div>
+    <p class="quiet" id="onlyme" hidden></p>
     <p class="quiet" id="unsorted" hidden></p>
     <div id="upbox" hidden><div class="bar"><i id="up"></i></div><p id="upmsg" class="quiet"></p></div>` : ""}
     <div class="quiet progress" id="progress" hidden></div>
@@ -761,7 +782,8 @@ async function trip(name) {
         <div class="row"><button>${say("生成邀请链接", "Make an invite link")}</button><button type="button" class="light" id="show">${say("显示加入码", "Show a join code")}</button></div>
         <p class="quiet" id="invited" hidden></p><div id="shown" hidden></div></form>
         <div id="invites">${invitesList(invites)}</div>` : ""}</details>` : ""}
-    ${adds ? `<details class="fold" id="originals"><summary>${say("原片", "Originals")}<small>${owns ? say("撤回其中任何一张", "Withdraw any of them") : say("撤回你发的", "Withdraw the ones you sent")}</small></summary><div id="sent"></div></details>` : ""}
+    ${adds ? `<details class="fold" id="originals"><summary>${say("原片", "Originals")}<small>${accounts() ? owns ? say("撤回其中任何一张，改你发的谁能看到", "Withdraw any, choose who sees yours")
+      : say("撤回你发的，改谁能看到", "Withdraw yours, choose who sees them") : say("撤回其中任何一张", "Withdraw any of them")}</small></summary><div id="sent"></div></details>` : ""}
     ${adds || t.book.length ? `<details class="fold"><summary>${adds ? say("设置和整本书", "Settings and the book") : say("整本书", "The book")}</summary>
       ${adds ? `<label>${say("这台设备的名字（相机、手机甲……，同一台设备一直用同一个名字）", "This device's name (camera, phone-a…, the same name for the same device every time)")}</label><input id="device" value="${esc(deviceName)}" placeholder="camera">` : ""}
       ${adds ? `<label>${say("封面、组图和整本书上印的字", "The words printed on the covers, the carousel and the book")}</label>${owns
@@ -774,6 +796,7 @@ async function trip(name) {
     </details>` : ""}`;
   const $ = id => document.getElementById(id);
   busy($("progress"), t);
+  let kept = () => {};
   const update = now => {
     $("counts").innerHTML = counts(now);
     $("held").hidden = !held(now);
@@ -782,6 +805,7 @@ async function trip(name) {
     $("days").innerHTML = cards(name, now);
     if ($("book")) $("book").innerHTML = books(name, now);
     if ($("make")) $("make").disabled = !now.prepared || Boolean(now.withheld);
+    kept(now);
     track(now, update);
   };
   if (adds) {
@@ -803,11 +827,11 @@ async function trip(name) {
       }
       $("upbox").hidden = false;
       // The photographs chosen are held apart from the field, which may then take the same ones again.
-      const chosen = [...e.target.files];
+      const chosen = [...e.target.files], seen = $("audience") ? $("audience").value : "trip";
       e.target.value = "";
       // Photographs sent are sorted at once, and the service then makes each day that waits. Once some could not be
       // sent, or the sorting could not be asked for, the line under the bar stays, and the trip is followed in place.
-      upload(name, chosen, d, async (sent, missed) => {
+      upload(name, chosen, d, seen, async (sent, missed) => {
         const asked = sent ? await post(`trips/${name}/prepare`).catch(err => err) : null;
         if (asked instanceof Error && asked.message === SIGNED_OUT) return;
         if (!missed && !(asked instanceof Error)) return route();
@@ -833,16 +857,51 @@ async function trip(name) {
       const files = (await api(`trips/${name}/files`)).filter(f => owns || f.person === me.person), rolls = {};
       for (const f of files) ((rolls[f.device] ||= {})[family(f.name)] ||= []).push(f);
       sent.innerHTML = Object.entries(rolls).map(([d, photos]) => `<details class="fold near" data-roll="${esc(d)}"${open.has(d) ? " open" : ""}>
-        <summary>${esc(roll(d))}<small>${say(`${Object.keys(photos).length} 张`, many(Object.keys(photos).length, "photo"))}</small></summary><table>${Object.values(photos).map(fs => `<tr>
-          <td>${fs.map(f => esc(f.name)).join("<br>")}</td><td>${sized(fs.reduce((a, f) => a + f.size, 0))}</td>
-          <td><button class="small light" data-sha="${esc(fs[0].sha256)}" data-names="${esc(fs.map(f => f.name).join(say("、", ", ")))}">${say("撤回", "Withdraw")}</button></td></tr>`).join("")}</table></details>`).join("")
+        <summary>${esc(roll(d))}<small>${say(`${Object.keys(photos).length} 张`, many(Object.keys(photos).length, "photo"))}</small></summary><table>${Object.values(photos).map(fs => {
+          const only = fs.some(f => f.visible === "author"), mine = accounts() && fs[0].person === me.person, named = esc(fs.map(f => f.name).join(say("、", ", ")));
+          return `<tr><td>${fs.map(f => esc(f.name)).join("<br>")}${only ? `<br><small class="quiet">${say("只有我", "Only me")}</small>` : ""}</td><td class="size">${sized(fs.reduce((a, f) => a + f.size, 0))}</td>
+          <td><div class="acts">${mine ? `<button class="small light" data-seen="${only ? "trip" : "author"}" data-of="${esc(fs[0].sha256)}" data-names="${named}">${only
+            ? say("给大家看", "Show everyone") : say("只给我看", "Only me")}</button>` : ""}<button class="small light" data-sha="${esc(fs[0].sha256)}" data-names="${named}">${say("撤回", "Withdraw")}</button></div></td></tr>`;
+        }).join("")}</table></details>`).join("")
         || `<p class="quiet">${owns ? say("这趟旅行还没有原片。", "This trip has no originals yet.") : say("你还没有发原片到这趟旅行。", "You have not sent this trip any originals yet.")}</p>`;
     };
     const read = () => list().catch(err => {
       if (err.message !== SIGNED_OUT) failure(sent, say(`没读到原片：${cause(err)}。`, `Could not read the originals: ${cause(err)}`), err, read);
     });
     originals.ontoggle = () => { if (originals.open) read(); };
+    // Who sees photographs the caller sent: everyone in the trip, or the caller alone, whose photographs the days of
+    // a trip with anyone else in it are made without.
+    const show = async (shas, visible) => {
+      for (let i = 0; i < shas.length; i += 10000) await post(`trips/${name}/files/visible`, {shas: shas.slice(i, i + 10000), visible});
+      if (originals.open) await list();
+      update(await api("trips/" + name));
+    };
+    kept = now => {
+      const box = $("onlyme"), n = now.only_me || 0;
+      box.hidden = !n;
+      if (!n) return;
+      box.innerHTML = `<span>${others ? say(`你有 ${n} 张照片只有你看得到，这趟旅行做出来的每一天不带它们。`, `You keep ${many(n, "photo")} for yourself alone, and the days of this trip are made without them.`)
+        : say(`你有 ${n} 张照片只有你看得到。有人进来以后，这趟旅行做出来的每一天就不带它们了。`, `You keep ${many(n, "photo")} for yourself alone. Once anyone else comes into the trip, its days are made without them.`)}</span>
+        <button class="small light" id="everyone">${say("给这趟旅行的每个人看", "Show them to everyone in the trip")}</button>`;
+      $("everyone").onclick = async e => {
+        e.target.disabled = true;
+        try {
+          const own = (await api(`trips/${name}/files`)).filter(f => f.person === me.person && f.visible === "author");
+          await show([...new Set(own.map(f => f.sha256))], "trip");
+        } catch (err) { e.target.disabled = false; if (err.message !== SIGNED_OUT) alert(say("没改成：", "Not changed: ") + why(err)); }
+      };
+    };
+    kept(t);
     sent.onclick = async e => {
+      const seen = e.target.closest("[data-seen]");
+      if (seen) {
+        if (seen.dataset.seen === "author" && others && !confirm(say(`只给你自己看 ${seen.dataset.names}？用到它的几天和整本书会不带它重新做。`,
+          `Keep ${seen.dataset.names} for yourself alone? The days and the book that use it are made again without it.`))) return;
+        seen.disabled = true;
+        try { await show([seen.dataset.of], seen.dataset.seen); }
+        catch (err) { seen.disabled = false; if (err.message !== SIGNED_OUT) alert(say("没改成：", "Not changed: ") + why(err)); }
+        return;
+      }
       const button = e.target.closest("[data-sha]");
       if (!button || !confirm(say(`撤回 ${button.dataset.names}？撤回以后就删掉了，用到它的几天和整本书会不带它重新做。`,
         `Withdraw ${button.dataset.names}? It is deleted, and the days and the book that use it are made again without it.`))) return;
@@ -1121,16 +1180,18 @@ async function day(name, date) {
         : can ? say("选出这一天最好的照片，做成十几种封面、一组图和一段视频，每种样式各一套，挑一组发。",
           "Sycamo picks the day's best photos and makes a dozen or more covers, a carousel and a movie, one set in each look. Choose one and post it.")
           : say("参与这趟旅行的人做好这一天以后，就能在这里看。", "Once someone on this trip makes this day, you can see it here.")}</p>
-      <div class="quiet progress" id="making" hidden></div>${now || !can ? ""
+      <div class="quiet progress" id="making" hidden></div>
+      <div class="sofar" id="sofar" role="group" aria-label="${say("已经画好的几页", "Pages drawn so far")}" hidden></div>${now || !can ? ""
         : `<button id="go">${say("做这一天", "Make this day")}</button>`}</div>${can ? settingsFold(on, made) : ""}`;
     const make = () => build(name, date).catch(() => {});
     if (!now && can) document.getElementById("go").onclick = make;
     if (can) document.getElementById("again").onclick = make;
-    // A day that waits for the sorting shows how far the sorting has gone.
+    // A day that waits for the sorting shows how far the sorting has gone, and a day being made the pages drawn so far.
     const making = later => {
       const state = stage(later, date) || (waits(later) ? "waits" : ""), p = later.progress;
-      report(document.getElementById("making"), "", Boolean(state),
-        p && (state === "waits" ? p.kind === "prepare" : p.kind === "day" && p.date === date) ? p : null);
+      const mine = p && p.kind === "day" && p.date === date ? p : null;
+      report(document.getElementById("making"), "", Boolean(state), p && (state === "waits" ? p.kind === "prepare" : mine) ? p : null);
+      sofar(document.getElementById("sofar"), name, date, mine && mine.drawn);
     };
     making(t);
     const wait = later => {
@@ -1143,7 +1204,7 @@ async function day(name, date) {
   }
   // The caller's version is read apart. When it cannot be read, the page shows nothing that could be changed, so that
   // nothing is saved over the version it could not read, until a try again reads it.
-  const [record, opening, listing] = await Promise.all([api(`trips/${name}/days/${date}/day.private.json`),
+  const [record, opening, listing] = await Promise.all([api(`trips/${name}/days/${date}/day.private.json?seen=1`),
     api(`trips/${name}/days/${date}/choice`).then(choice => ({choice}), failed => ({failed})), can ? api(`trips/${name}/files`).catch(err => err) : []]);
   if (opening.failed) {
     if (opening.failed.message === SIGNED_OUT) return;
@@ -1160,7 +1221,8 @@ async function day(name, date) {
   let originals = [];
   const v = "?v=" + encodeURIComponent(record.made.finished);
   const base = `${ROOT}trips/${encodeURIComponent(name)}/days/${date}/`;
-  const full = f => base + f + v, small = f => record.previews ? base + "small/" + f + v : full(f);
+  // A day made from previews holds its pictures only as small copies until it is made again from the originals.
+  const whole = f => base + f + v, small = f => record.previews ? base + "small/" + f + v : whole(f), full = f => record.waits ? small(f) : whole(f);
   const posters = record.posters.filter(p => p.file), skipped = record.posters.filter(p => !p.file);
   // The share chooses pages by id, which a day made again keeps wherever a page stands, and shows them by file.
   const files = record.carousel.map(c => c.file), ids = record.carousel.map(c => page(record, c));
@@ -1237,7 +1299,7 @@ async function day(name, date) {
       <div class="stage"><div class="frame"><div class="slides" id="slides"></div>
         <button class="nav prev" id="prev" aria-label="${say("上一张", "Previous")}">‹</button><button class="nav next" id="next" aria-label="${say("下一张", "Next")}">›</button></div>
         <div class="under"><div class="dots" id="dots"></div><span class="counter" id="counter"></span></div>
-        <div class="actions"><button id="zip"></button><button id="swap" class="light" hidden>${say("换一张", "Swap photo")}</button></div>
+        <div class="actions"><button id="zip"${record.waits ? " hidden" : ""}></button><button id="swap" class="light" hidden>${say("换一张", "Swap photo")}</button></div>
         <div class="acts"><button id="hide" class="small light">${say("隐藏这一页", "Hide this page")}</button><button id="exclude" class="small light">${say("不用这张照片", "Leave this photo out")}</button>
           <button id="withdraw" class="small light" hidden>${say("撤回原片", "Withdraw the original")}</button><span class="quiet" id="unsent" hidden></span></div>
         <div class="version"><span id="whose" title="${say("封面、样式和页面的改动只存进你自己的版本，用作大家的版本以后，没有自己版本的人看到的就是它。换照片和改字改的是大家的这一天",
@@ -1263,6 +1325,8 @@ async function day(name, date) {
           : say("这一天排队重做", "This day is queued to be made again")}${say("，做好以后在这里换成新的。", ". The new one takes its place here once it is made.")}</span>`
           : stale(made, t) ? `<span>${stale(made, t)}${waits(t) || !can ? "" : say("", " ") + AGAIN}</span>${waits(t) || !can ? ""
             : `<button id="redo" class="small">${say("为大家重做这一天", "Make the day again for everyone")}</button>`}` : ""}</div>
+        ${record.waits ? `<div class="notice" id="waits"><span>${say("这一天是用预览图做的：图片要等原片。原片到了会重做这一天，看过的精选和封面尽量保留。",
+          "This day was made from previews: its pictures wait for the originals. Once they arrive the day is made again, keeping the picks and covers already seen where it can.")}</span></div>` : ""}
         <div class="quiet coming" id="coming" hidden></div>
         <h3>${say("封面", "Cover")}</h3><p class="quiet" id="recover" hidden></p><div class="strip" id="covers"></div>
         <h3>${say("样式", "Look")}</h3><div class="strip" id="looks"></div>
@@ -1332,14 +1396,16 @@ async function day(name, date) {
     // The share as the day made it waits for the day's own video while the service makes it, rather than asking for one.
     const made = movie(), film = $("film"), coming = !made && following && left().includes("video") && shape === "3:4" && same(slides(), own());
     [...$("shapes").children].forEach(b => b.classList.toggle("on", b.dataset.shape === shape));
-    $("filmnote").textContent = made ? say(`${Math.round(made.seconds)} 秒${made.sound ? "，带原声" : ""}`, `${Math.round(made.seconds)} s${made.sound ? ", with sound" : ""}`)
+    $("filmnote").textContent = record.waits ? say("等原片到了再做", "Made once the originals arrive")
+      : made ? say(`${Math.round(made.seconds)} 秒${made.sound ? "，带原声" : ""}`, `${Math.round(made.seconds)} s${made.sound ? ", with sound" : ""}`)
       : coming ? say("这一天的视频还在做", "The day's movie is still being made") : say("按这一组的顺序和样式做", "Made in this carousel's order and look");
     film.classList.toggle("tall", shape === "9:16");
     if (made && film.getAttribute("src") !== full(made.file)) film.src = full(made.file);
     if (!made && film.hasAttribute("src")) { film.removeAttribute("src"); film.load(); }
     film.hidden = !made;
     $("filmgo").textContent = made ? say("下载视频", "Download the movie") : say("做成视频", "Make a movie");
-    $("filmgo").hidden = coming || (!made && !can);
+    $("filmgo").hidden = coming || (!made && !can) || Boolean(record.waits);
+    $("shapes").hidden = Boolean(record.waits);
   }
   const label = () => { $("zip").textContent = say(`下载这一组 · ${slides().length} 张`, `Download · ${many(slides().length, "picture")}`); };
   // A page of the share whose photograph may be swapped for one the day passed over: the one in view, when it shows a
@@ -1648,7 +1714,7 @@ async function day(name, date) {
     if (!page) return;
     taking = null;
     $("swapwhat").textContent = say(`第 ${at() + 1} 张`, `Picture ${at() + 1}`);
-    $("passed").innerHTML = choosable.map(p => `<button data-id="${esc(p.sha256)}"><img src="${esc(full(p.small))}" alt="" loading="lazy">
+    $("passed").innerHTML = choosable.map(p => `<button data-id="${esc(p.sha256)}"><img src="${esc(whole(p.small))}" alt="" loading="lazy">
       <span>${esc([(p.time || "").slice(11, 16), p.reason === "the day lists its own picks" ? "" : REASONS[p.reason] || p.reason].filter(Boolean).join(" · "))}</span></button>`).join("");
     $("swapgo").disabled = true;
     swapper.dataset.page = page;
@@ -2118,8 +2184,8 @@ async function route() {
     // What could not be opened is said with a way to load it again.
     if (err.message !== SIGNED_OUT) {
       view.innerHTML = `<p class="quiet" id="failed"></p>`;
-      unread(document.getElementById("failed"), err.status === 410 ? say("这趟旅行撤回了原片，这一天正在不带它重新做，过一会儿再打开。",
-        "Originals were withdrawn from this trip, and this day is being made again without them. Open it again in a while.")
+      unread(document.getElementById("failed"), err.status === 410 ? say("这趟旅行有照片不再给大家看了，这一天正在不带它们重新做，过一会儿再打开。",
+        "Some photos are no longer shown to everyone in this trip, and this day is being made again without them. Open it again in a while.")
         : say(`出错了：${why(err)}。`, `Something went wrong: ${why(err)}`), () => route());
     }
   }

@@ -58,6 +58,11 @@ a { color: var(--accent); }
 ::selection { background: color-mix(in srgb, var(--ochre) 45%, transparent); }
 .quiet { color: var(--soft); font-size: 14px; }
 .progress { color: var(--accent); margin: 14px 0 0; }
+.sofar { display: flex; gap: 8px; margin: 14px 0 0; overflow-x: auto; scrollbar-width: none; }
+.sofar img { flex: none; height: 120px; width: auto; border-radius: 8px; background: var(--line); box-shadow: 0 1px 2px rgba(46, 32, 20, .08);
+  animation: arrive .4s ease-out; }
+@keyframes arrive { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { .sofar img { animation: none; } }
 .said:not(:empty) { margin-right: .3em; }
 .step { font-size: 13px; color: var(--soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Registered so that the wedge grows from one count to the next rather than jumping. */
@@ -271,5 +276,11 @@ p.centred { text-align: center; }
 .asks small { color: var(--soft); font-size: 13px; }
 .asks td.answers { text-align: right; white-space: nowrap; }
 .asks td.answers button + button { margin-left: 8px; }
+.row .seen { display: inline-flex; align-items: center; gap: 8px; margin: 0; }
+.row .seen select { width: auto; padding: 8px 12px; font-size: 14px; }
+#sent td.size { white-space: nowrap; }
+#sent .acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 8px; }
+#sent td small { white-space: nowrap; }
+#onlyme { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 #shown .code { margin: 16px 0 2px; }
 input.digits { font: 600 22px/1.2 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .2em; }
