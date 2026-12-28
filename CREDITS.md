@@ -4,13 +4,6 @@ Sycamo made the pictures in this repository from the photographs below, all free
 
 ## The example trip
 
-### [Praia da Ursa, Sintra 1](https://commons.wikimedia.org/wiki/File:Praia_da_Ursa,_Sintra_1.jpg)
-
-- Author: Faviola7
-- Licence: [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)
-- Changes: Saved again in sRGB, at a smaller size and without its original metadata, then set by Sycamo into the pictures below.
-- Appears in: `site/assets/phone-record.webp`
-
 ### [2025-07-30 View from the Dom Luís I Bridge 2](https://commons.wikimedia.org/wiki/File:2025-07-30_View_from_the_Dom_Lu%C3%ADs_I_Bridge_2.jpg)
 
 - Author: Alexkom000
@@ -25,33 +18,33 @@ Sycamo made the pictures in this repository from the photographs below, all free
 - Changes: Saved again in sRGB, at a smaller size and without its original metadata, then set by Sycamo into the pictures below.
 - Appears in: `site/demo/data/v1/trips/example/days/2025-12-05/carousel/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/block/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/camcorder/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/ccd/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/cinema/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/exif/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/film/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/frost/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/gallery/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/headline/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/kraft/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/magazine/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/mono/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/museum/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/night/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/player/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/polaroid/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/postcard/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/press/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/ticket/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/posters/frames.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/carousel/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/block/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/camcorder/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/ccd/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/cinema/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/exif/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/film/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/frost/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/gallery/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/headline/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/kraft/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/magazine/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/mono/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/museum/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/night/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/player/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/polaroid/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/postcard/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/press/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/looks/ticket/06.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/small/posters/frames.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/video/reel-3x4-9671e3b9.mp4`
 
+### [Pena Palace Vista (55256683724)](https://commons.wikimedia.org/wiki/File:Pena_Palace_Vista_%2855256683724%29.jpg)
+
+- Author: Michael Gaylard from Horsham, UK
+- Licence: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- Changes: Saved again in sRGB, at a smaller size and without its original metadata, clock set to 1 January 2000, then set by Sycamo into the pictures below.
+- Appears in: `site/assets/phone-day-en.webp`, `site/assets/phone-day-zh.webp`
+
 ### [2025-08-17 Coasts of Cabo da Roca 2](https://commons.wikimedia.org/wiki/File:2025-08-17_Coasts_of_Cabo_da_Roca_2.jpg)
 
 - Author: Alexkom000
 - Licence: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - Changes: Saved again in sRGB, at a smaller size and without its original metadata, then set by Sycamo into the pictures below.
-- Appears in: `site/assets/phone-record.webp`
-
-### [Praia da Ursa (Parque Natural de Sintra-Cascais) 13](https://commons.wikimedia.org/wiki/File:Praia_da_Ursa_%28Parque_Natural_de_Sintra-Cascais%29_13.jpg)
-
-- Author: FrDr
-- Licence: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
-- Changes: Saved again in sRGB, at a smaller size and without its original metadata, then set by Sycamo into the pictures below.
-- Appears in: `site/assets/phone-record.webp`
+- Appears in: `site/assets/phone-day-en.webp`, `site/assets/phone-day-zh.webp`
 
 ### [Cabo da Roca Lighthouse 03](https://commons.wikimedia.org/wiki/File:Cabo_da_Roca_Lighthouse_03.jpg)
 
 - Author: Bernard Gagnon
 - Licence: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - Changes: Saved again in sRGB, at a smaller size and without its original metadata, then set by Sycamo into the pictures below.
-- Appears in: `site/assets/phone-record.webp`
+- Appears in: `site/assets/phone-day-en.webp`, `site/assets/phone-day-zh.webp`
 
-### [Sardinhas (2)](https://commons.wikimedia.org/wiki/File:Sardinhas_%282%29.jpg)
+### [Cabo da Roca Lighthouse, 20250606 1517 0246](https://commons.wikimedia.org/wiki/File:Cabo_da_Roca_Lighthouse,_20250606_1517_0246.jpg)
 
-- Author: Joseolgon
-- Licence: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
+- Author: Jakub Hałun
+- Licence: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 - Changes: Saved again in sRGB, at a smaller size and without its original metadata, then set by Sycamo into the pictures below.
-- Appears in: `site/assets/phone-record.webp`
+- Appears in: `site/assets/phone-day-en.webp`
 
 ### [Azenhas do Mar (9871620665)](https://commons.wikimedia.org/wiki/File:Azenhas_do_Mar_%289871620665%29.jpg)
 
@@ -65,7 +58,7 @@ Sycamo made the pictures in this repository from the photographs below, all free
 - Author: Ppinhol
 - Licence: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
 - Changes: Saved again in sRGB, at a smaller size and without its original metadata, then set by Sycamo into the pictures below.
-- Appears in: `site/assets/phone-today.webp`
+- Appears in: `site/assets/phone-day-en.webp`, `site/assets/phone-day-zh.webp`, `site/assets/phone-studio-en.webp`, `site/assets/phone-studio-zh.webp`
 
 ### [Porto IMG 2264 (17032951156)](https://commons.wikimedia.org/wiki/File:Porto_IMG_2264_%2817032951156%29.jpg)
 
@@ -188,7 +181,7 @@ Sycamo made the pictures in this repository from the photographs below, all free
 - Author: Norbert Nagel
 - Licence: [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)
 - Changes: Saved again in sRGB, at a smaller size and without its original metadata, then set by Sycamo into the pictures below.
-- Appears in: `site/assets/covers/film.webp`, `site/assets/covers/quad.webp`, `site/assets/covers/quiet.webp`, `site/assets/looks/exif.webp`, `site/assets/looks/magazine.webp`, `site/assets/looks/mono.webp`, `site/assets/looks/ticket.webp`, `site/assets/og.jpg`
+- Appears in: `site/assets/covers/film.webp`, `site/assets/covers/quad.webp`, `site/assets/covers/quiet.webp`, `site/assets/looks/exif.webp`, `site/assets/looks/magazine.webp`, `site/assets/looks/mono.webp`, `site/assets/looks/ticket.webp`, `site/assets/og.jpg`, `site/demo/data/v1/trips/example/days/2025-12-05/looks/camcorder/05.jpg`
 
 ### [07-17-2012 - Emborio - Emporio - Santorini - Greece - 20](https://commons.wikimedia.org/wiki/File:07-17-2012_-_Emborio_-_Emporio_-_Santorini_-_Greece_-_20.jpg)
 

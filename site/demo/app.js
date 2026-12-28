@@ -90,6 +90,11 @@ const PLAIN = [
   [/^that token is not a device's$/, "That token is not right."],
   [/^no such invite, or its time is up$/, "This invite is not valid, or it has expired."],
   [/^no such code, or its time is up$/, "This code is not valid, or it has expired."],
+  [/^no such invite$/, "This invite is no longer open."],
+  [/^no such request waiting$/, "This request is no longer waiting for an answer."],
+  [/^no such request$/, "This request is no longer on the service."],
+  [/^role is contributor or viewer$/, "Choose contributor or viewer."],
+  [/^this device waits for the trip's owner to answer its request$/, "This device is waiting for the organiser to answer its request."],
   [/^you have an account already: an invite to start trips is for someone new$/, "You have an account already. This invite is for someone new."],
   [/^name is how the trips you join know you, at most 60 letters$/, "Your name can be at most 60 characters."],
   [/^the service failed$/, "Something went wrong on the service."],
@@ -152,20 +157,28 @@ const ROLE = say({owner: "发起人", contributor: "参与者", viewer: "观看�
 const KIND = say({browser: "浏览器", phone: "手机", computer: "电脑"}, {browser: "Browser", phone: "Phone", computer: "Computer"});
 // A pairing code, ten of the capitals and digits that no one takes for one another.
 const PAIRED = /^[A-HJKMNP-Z2-9]{10}$/;
+// A trip's join code, six digits that its organiser shows, and the digits typed, full-width ones too, without gaps.
+const SIX = /^[0-9]{6}$/;
+const digitsOf = s => String(s ?? "").normalize("NFKC").replace(/[\s\u2010-\u2015-]/g, "");
 
-// The switch to the other language, which this browser remembers.
+// The switch to the other language, which this browser remembers until the switch brings back the browser's own
+// language, which the pages then follow again, as lang.js reads it.
 (() => {
   const other = document.getElementById("lang");
   other.textContent = say("English", "中文");
   other.lang = say("en", "zh-CN");
   other.hidden = false;
+  const own = LANGS.map(l => { const first = String(l).toLowerCase().split(/[-_]/)[0]; return first === "yue" ? "zh" : first; })
+    .find(l => l === "zh" || l === "en") || "en";
   // A link's ?lang= is followed over what the browser remembers, so it changes with the switch, as it does where the
-  // browser remembers nothing.
+  // browser remembers nothing, and goes with a choice the browser forgets.
   other.onclick = () => {
     const next = say("en", "zh"), at = new URL(location.href);
     let kept = true;
-    try { localStorage.setItem("lang", next); } catch { kept = false; }
-    if (!kept || at.searchParams.has("lang")) { at.searchParams.set("lang", next); history.replaceState(null, "", at); }
+    try { next === own ? localStorage.removeItem("lang") : localStorage.setItem("lang", next); } catch { kept = false; }
+    if (next === own && kept) at.searchParams.delete("lang");
+    else if (!kept || at.searchParams.has("lang")) at.searchParams.set("lang", next);
+    history.replaceState(null, "", at);
     location.reload();
   };
 })();
@@ -201,9 +214,9 @@ function notice(s) {
 const unnoticed = (err, again) => unread(document.getElementById("privacy"), say(`没读到这个服务的隐私说明：${cause(err)}。`,
   `The service's privacy notice could not be read: ${cause(err)}`), again);
 
-// Signing in, by a pairing code that another device of the person made, by a device's token, or by an invite link pasted
-// here. A household's service lets a device in by the token its command line gives, and one with accounts by an invite
-// or a pairing code, and its command line gives no token.
+// Signing in, by a pairing code that another device of the person made, by a device's token, or by an invite link or a
+// trip's join code given here. A household's service lets a device in by the token its command line gives, and one
+// with accounts by an invite or a pairing code, and its command line gives no token.
 async function signIn(said = "") {
   me = null;
   document.getElementById("who").textContent = "";
@@ -211,9 +224,9 @@ async function signIn(said = "") {
   view.innerHTML = `<img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${say("登录", "Sign in")}</h1><p class="quiet">${s.accounts === false
       ? say("用自己的服务，就填 <code>sycamo serve 目录 --add-device 名字</code> 给出的口令。这台设备会记住你。",
         "On the service's computer, <code>sycamo serve FOLDER --add-device NAME</code> gives a token for this device: enter it here. This device will remember you.")
-      : say("旅行的发起人发来邀请链接，直接打开就能加入。已经有账号的话，在已经登录的浏览器里点右上角你的名字，拿一个配对码填在这里。这台设备会记住你。",
-        "To join a trip, open the invite link its organiser sent you. If you have an account, select your name at the top right in a browser where you are signed in, get a pairing code and enter it here. This device will remember you.")}</p>
-    <form class="box" id="in"><label>${say("配对码或口令", "Pairing code or token")}</label><input id="token" autocomplete="off" autocapitalize="characters" spellcheck="false">
+      : say("要加入一趟旅行，打开发起人发来的邀请链接或者扫它的二维码，也可以把发起人那里显示的六位加入码填在这里。已经有账号的话，在已经登录的浏览器里点右上角你的名字，拿一个配对码填在这里。这台设备会记住你。",
+        "To join a trip, open the invite link its organiser sent you or scan its QR code, or enter here the six-digit join code the organiser shows. If you have an account, select your name at the top right in a browser where you are signed in, get a pairing code and enter it here. This device will remember you.")}</p>
+    <form class="box" id="in"><label>${s.accounts === false ? say("配对码或口令", "Pairing code or token") : say("配对码、加入码或口令", "Pairing code, join code or token")}</label><input id="token" autocomplete="off" autocapitalize="characters" spellcheck="false">
       <div class="row"><button>${say("登录", "Sign in")}</button></div><p id="msg" class="quiet">${esc(said)}</p></form><p class="quiet" id="privacy"></p>`;
   if (s.failed) unnoticed(s.failed, () => signIn(said)); else notice(s);
   document.getElementById("in").onsubmit = async e => {
@@ -221,6 +234,7 @@ async function signIn(said = "") {
     const given = document.getElementById("token").value.trim(), msg = document.getElementById("msg");
     const invite = given.match(/#\/join\/([\w-]+)/);
     if (invite) { location.hash = "#/join/" + invite[1]; return; }
+    if (SIX.test(digitsOf(given))) { location.hash = "#/join/" + digitsOf(given); return; }
     const code = given.replace(/[\s-]/g, "").toUpperCase(), paired = PAIRED.test(code);
     try {
       let r = await enter(paired ? "pair" : "session", paired ? {code} : {token: given});
@@ -235,40 +249,122 @@ async function signIn(said = "") {
   };
 }
 
-// An invite opened from its link. Someone new comes in under the name they give, and someone signed in joins with the
-// account they have. The code leaves the page's address once it is spent.
-async function join(code) {
+// What the service says to someone asking to join, as the join page tells them.
+const JOINING = [
+  [/^no such invite, or its time is up$/, say("这个邀请不对，或者已经过期了，请邀请你的人再发一个。", "This invite is not right, or it has expired. Ask the person who invited you for a new one.")],
+  [/^no trip has that code just now: enter the one its owner shows$/, say("现在没有哪趟旅行是这个码，请填发起人那里正显示的码。", "No trip has that code just now. Enter the one the organiser is showing.")],
+  [/^two trips have that code just now: enter the next one it changes to$/, say("这一分钟有两趟旅行碰巧是这个码，等它换了再填新的。", "Two trips have that code this minute. Enter the next one once it changes.")],
+  [/^this device gave too many wrong codes: try again in ten minutes$/, say("这台设备填错太多次了，十分钟以后再试。", "This device entered too many wrong codes. Try again in ten minutes.")],
+  [/^too many wrong codes were given for this trip's code: try again in ten minutes$/, say("这趟旅行的码被填错太多次了，十分钟以后再试。",
+    "Too many wrong codes were entered for this trip. Try again in ten minutes.")],
+  [/^too many codes that were not codes: try again in ten minutes$/, say("试错太多次了，十分钟以后再试。", "Too many tries. Try again in ten minutes.")],
+  [/^the trip has as many requests waiting as it may: try again once its owner has answered them$/, say("这趟旅行等着同意的请求太多了，等发起人处理完再试。",
+    "This trip has too many requests waiting. Try again once the organiser has answered them.")],
+  [/^you have an account already: an invite to start trips is for someone new$/, say("你已经有账号了，这个邀请是给还没有账号的朋友的。",
+    "You have an account already, and this invite is for a friend who has none yet.")],
+  [/^name is how the trips you join know you, at most 60 letters$/, say("名字最多 60 个字。", "A name can be at most 60 characters.")]];
+const joining = text => (JOINING.find(([pattern]) => pattern.test(text)) || [null, EN ? plain(text) : text])[1];
+
+// A request to join a trip from a form that holds the name of someone new and, unless it came by an invite link whose
+// code is given, the digits of a join code. A request goes to the page that waits on it, and someone let in at once, by
+// an invite made before links asked, to the trip.
+async function joinBy(form, msg, code) {
+  const f = new FormData(form), typed = f.has("code"), given = typed ? digitsOf(f.get("code")) : code;
+  if (typed && !SIX.test(given)) { msg.textContent = say("加入码是六位数字。", "A join code is six digits."); return; }
+  try {
+    const r = await enter("join", {code: given, name: f.has("name") ? String(f.get("name")).trim() : undefined, kind: "browser"});
+    const made = await r.json().catch(() => ({}));
+    if (r.ok) { history.replaceState(null, "", r.status === 202 ? "#/wait/" + made.id : made.trip ? "#/trip/" + made.trip : "#/"); return route(); }
+    msg.textContent = joining(made.error || String(r.status));
+  } catch { msg.textContent = say("连不上服务", "Cannot reach the service."); }
+}
+
+// Joining a trip, by an invite link opened with its code in the page's address, or by a join code typed on the page,
+// last, since it changes each minute. Someone new asks under the name they give and someone signed in with the account
+// they have, and the organiser lets them in. The code leaves the page's address once it is spent, and a device that
+// waits on its request goes back to it.
+async function join(code = "") {
+  const typed = !code || SIX.test(code), title = typed ? say("加入一趟旅行", "Join a trip") : say("你收到了一个邀请", "You have an invite");
   const r = await fetch(ROOT + "me", {credentials: "same-origin"}).catch(err => err);
   // Whether someone is signed in cannot be told when no answer came, or the service failed, which the page says, with
   // a way to try again, rather than take them for someone new.
   if (r instanceof Error || r.status >= 500) {
-    view.innerHTML = `<div class="start"><img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${say("你收到了一个邀请", "You have an invite")}</h1>
+    view.innerHTML = `<div class="start"><img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${title}</h1>
       <p class="quiet" id="unjoined"></p></div>`;
     const err = r instanceof Error ? r : Object.assign(new Error((await r.json().catch(() => ({}))).error || String(r.status)), {status: r.status});
     return unread(document.getElementById("unjoined"), say(`现在还加入不了：${cause(err)}。`, `You cannot join just now: ${cause(err)}`), () => join(code));
   }
   const who = r.ok ? await r.json() : null, known = Boolean(who && who.person && (who.scope || "all") === "all");
+  if (who && who.request) { history.replaceState(null, "", "#/wait/" + who.request); return route(); }
   me = known ? who : null;
   document.getElementById("who").textContent = known ? who.name : "";
-  view.innerHTML = `<div class="start"><img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${say("你收到了一个邀请", "You have an invite")}</h1>
-      <p class="quiet">${known ? say(`用 ${esc(who.name)} 的账号加入。`, `Join as ${esc(who.name)}.`)
-        : say("写下你的名字就能加入，一起旅行的人看到的是这个名字。这个浏览器会记住你。", "Write your name to join. The people on the trip see this name. This browser will remember you.")}</p></div>
+  view.innerHTML = `<div class="start"><img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${title}</h1>
+      <p class="quiet">${known ? say(`用 ${esc(who.name)} 的账号请求加入，发起人同意以后你就进来了。`, `Ask to join as ${esc(who.name)}. You are in once the organiser approves.`)
+        : say("写下你的名字请求加入，发起人同意以后你就进来了。一起旅行的人看到的是这个名字，这个浏览器会记住你。",
+          "Write your name and ask to join. You are in once the organiser approves. The people on the trip see this name, and this browser will remember you.")}</p></div>
     <form class="box centred" id="join">${known ? "" : `<label>${say("你的名字", "Your name")}</label><input name="name" maxlength="60" required autocomplete="nickname">`}
-      <div class="row"><button>${say("加入", "Join")}</button></div><p id="msg" class="quiet"></p></form><p class="quiet centred" id="privacy"></p>`;
+      ${typed ? `<label>${say("加入码，发起人那里显示的六位数字，每分钟换一次", "Join code, the six digits the organiser shows, which change every minute")}</label>
+        <input name="code" class="digits" inputmode="numeric" maxlength="7" required autocomplete="off" spellcheck="false" value="${esc(code)}">` : ""}
+      <div class="row"><button>${say("请求加入", "Ask to join")}</button></div><p id="msg" class="quiet"></p></form><p class="quiet centred" id="privacy"></p>`;
   const settings = () => service().then(notice, err => unnoticed(err, settings));
   settings();
-  document.getElementById("join").onsubmit = async e => {
-    e.preventDefault();
-    const msg = document.getElementById("msg"), name = known ? undefined : String(new FormData(e.target).get("name")).trim();
-    try {
-      const r = await enter("join", {code, name, kind: "browser"}), made = await r.json().catch(() => ({}));
-      if (r.ok) { history.replaceState(null, "", made.trip ? "#/trip/" + made.trip : "#/"); return route(); }
-      msg.textContent = say({404: "这个邀请不对，或者已经过期了，请邀请你的人再发一个。", 409: "你已经有账号了，这个邀请是给还没有账号的朋友的。",
-        429: "试错太多次了，十分钟以后再试。", 400: "名字最多 60 个字。"}, {404: "This invite is not right, or it has expired. Ask the person who invited you for a new one.",
-        409: "You have an account already, and this invite is for a friend who has none yet.", 429: "Too many tries. Try again in ten minutes.",
-        400: "A name can be at most 60 characters."})[r.status] || (EN ? plain(made.error || r.status) : made.error || String(r.status));
-    } catch { msg.textContent = say("连不上服务", "Cannot reach the service."); }
+  document.getElementById("join").onsubmit = e => { e.preventDefault(); joinBy(e.target, document.getElementById("msg"), code); };
+}
+
+// A time of today by the clock, and of another day with its date.
+const timed = iso => (new Date(iso).toDateString() === new Date().toDateString() ? clock(iso) : say(`${dateOf(iso)} ${clock(iso)}`, `${dateOf(iso)}, ${clock(iso)}`));
+const DECIDED = say({waiting: "等发起人同意", approved: "你加入了", declined: "发起人没有同意", lapsed: "请求过期了", gone: "请求不在了"},
+  {waiting: "Waiting for the organiser", approved: "You are in", declined: "Request declined", lapsed: "Request lapsed", gone: "Request gone"});
+// The page of someone who asked to join a trip, which asks the service every few seconds how the request stands until
+// the organiser answers or its time is up, and says so. Until then a device of someone new can do nothing else.
+function pending(id) {
+  const here = location.hash, round = paging, path = "requests/" + encodeURIComponent(id), current = () => round === paging && location.hash === here;
+  // Asking again starts from the trips of someone signed in, and for someone new from the join page.
+  const again = accounts() ? "#/" : "#/join";
+  view.innerHTML = `<div class="start"><img class="mark" src="mark.svg" alt="" width="84" height="48"><h1 id="state">${DECIDED.waiting}</h1>
+    <p class="quiet" id="told"></p><p id="then"></p></div>`;
+  const $ = key => document.getElementById(key);
+  // A request withdrawn, or cleared away once answered, signs out the device of someone new that waited on it.
+  const drop = async button => {
+    button.disabled = true;
+    const r = await fetch(ROOT + path + "/remove", {method: "POST", credentials: "same-origin"}).catch(err => err);
+    if (r instanceof Error || r.status >= 500) { button.disabled = false; return alert(say("没成，再试一次。", "That did not work. Try again.")); }
+    location.hash = again;
   };
+  const draw = r => {
+    const role = () => ROLE[r.role] || r.role, by = () => (r.way === "code" ? clock(r.until) : timed(r.until));
+    $("state").textContent = DECIDED[r.state];
+    $("told").innerHTML = (r.state === "waiting" ? `<span class="pie unknown" role="progressbar" aria-valuetext="${DECIDED.waiting}"></span>` : "") + esc({
+      waiting: () => say(`你在 ${timed(r.asked)} 请求以${role()}的身份加入。发起人回应了，这一页会告诉你。到 ${by()} 还没人回应，请求就作废了。`,
+        `You asked at ${timed(r.asked)} to join as a ${role().toLowerCase()}. This page tells you when the organiser answers. If nobody answers by ${by()}, the request lapses.`),
+      approved: () => say(`你以${role()}的身份加入了这趟旅行。`, `The organiser let you in as a ${role().toLowerCase()}.`),
+      declined: () => say("发起人没有让你加入。想再试的话，请发起人再给你一个链接或加入码。", "The organiser did not let you in. To try again, ask them for a new link or join code."),
+      lapsed: () => say(`到 ${by()} 还没人回应，这次请求作废了。想再试的话，请发起人再给你一个加入码或链接。`,
+        `Nobody answered by ${by()}, so the request lapsed. To try again, ask the organiser for a new join code or link.`),
+      gone: () => say("这个请求撤回了，或者那趟旅行已经删掉了。", "This request was withdrawn, or the trip was deleted.")}[r.state]());
+    $("then").innerHTML = r.state === "waiting" ? `<button class="light" id="drop">${say("撤回请求", "Withdraw the request")}</button>`
+      : r.state === "approved" ? `<a class="button" href="#/trip/${encodeURIComponent(r.trip)}">${say("打开这趟旅行", "Open the trip")}</a>`
+      : `<button class="light" id="again">${say("重新开始", "Start again")}</button>`;
+    if ($("drop")) $("drop").onclick = e => drop(e.target);
+    if ($("again")) $("again").onclick = e => (r.state === "gone" ? (location.hash = again) : drop(e.target));
+  };
+  // Drawn again only when the answer changes, so that the pie turns on and the buttons stay as they are.
+  let was = "";
+  (async () => {
+    while (current()) {
+      const r = await fetch(ROOT + path, {credentials: "same-origin"}).catch(err => err);
+      if (!current()) return;
+      if (r instanceof Error || r.status >= 500) unheard(r instanceof Error ? {} : Object.assign(new Error(String(r.status)), {status: r.status}));
+      else {
+        heard();
+        const found = r.ok ? await r.json() : {state: "gone"};
+        if (!current()) return;
+        if (found.state !== was) { was = found.state; draw(found); }
+        if (found.state !== "waiting") return;
+      }
+      await new Promise(ok => setTimeout(ok, 3000));
+    }
+  })();
 }
 
 // A short line in place of what could not be read, which says why, with a way to try again.
@@ -303,12 +399,54 @@ const JOBS = say({prepare: "整理照片", make: "做书", day: "做这一天", 
 const STATES = say({queued: "排队中", running: "进行中", done: "完成", failed: "没成功"}, {queued: "queued", running: "in progress", done: "done", failed: "failed"});
 // Why a job failed, as the service said, or by the code it exited with.
 const ended = j => (j.error ? (EN ? plain(j.error) : j.error) : say("退出码 ", "exit code ") + j.exit);
-// A job's line at the foot of the window, which goes a while after the job ends.
+// The steps a job's command says it is at, in words, as docs/serve.md lists them.
+const STEPS = say({frames: "取视频里的画面", inventory: "清点照片", clock: "校对相机时间", scan: "读照片", likeness: "比对照片", insights: "看照片里有什么",
+  selection: "分场景", stops: "找停留点", pages: "排页面", develop: "冲印照片", render: "排成 PDF", checks: "检查整本书", picks: "挑照片",
+  posters: "画封面", carousel: "画组图", live: "做实况照片", looks: "画其他样式", video: "画视频"}, {
+  frames: "Taking frames from the videos", inventory: "Listing the photos", clock: "Checking camera clocks", scan: "Reading the photos",
+  likeness: "Comparing the photos", insights: "Seeing what each photo shows", selection: "Grouping the photos into scenes", stops: "Finding the stops",
+  pages: "Laying out the pages", develop: "Developing the photos", render: "Setting the pages", checks: "Checking the book", picks: "Choosing the photos",
+  posters: "Drawing the covers", carousel: "Drawing the carousel", live: "Making the Live Photos", looks: "Drawing the other looks", video: "Drawing the movie"});
+const stepped = p => [p.total ? `${Math.min(p.done, p.total)}/${p.total}` : "", STEPS[p.step] || p.step].join(" ").trim();
+const spoken = p => {
+  const words = STEPS[p.step] || p.step;
+  return p.total ? say(`${words} ${p.done}/${p.total}`, `${words}, ${p.done} of ${p.total}`) : words;
+};
+// The wedge is set through a custom property, since the pages' policy refuses any style written into their markup.
+function gauge(pie, p) {
+  const known = Boolean(p && p.total), done = known ? Math.min(p.done, p.total) : 0;
+  pie.classList.toggle("unknown", !known);
+  pie.style.setProperty("--share", known ? (done / p.total).toFixed(4) : "0");
+  for (const [key, value] of [["aria-valuemax", known && p.total], ["aria-valuenow", known && done]]) {
+    if (value === false) pie.removeAttribute(key); else pie.setAttribute(key, value);
+  }
+  pie.setAttribute("aria-valuetext", p ? spoken(p) : say("进行中", "In progress"));
+}
+// The pie stays from one call to the next, so that its wedge grows from where it stood. A space parts it from the line
+// before it, where the step goes on to a line of its own when the two do not fit on one.
+function report(box, text, on, p, lead = "") {
+  if (!box.querySelector(":scope > .step > .pie")) {
+    const pie = Object.assign(document.createElement("span"), {className: "pie"}), step = Object.assign(document.createElement("span"), {className: "step"});
+    pie.setAttribute("role", "progressbar");
+    step.append(pie, Object.assign(document.createElement("span"), {className: "what"}));
+    box.replaceChildren(Object.assign(document.createElement("span"), {className: "said"}), " ", step);
+  }
+  const [said, step] = box.children, [pie, what] = step.children;
+  said.textContent = text;
+  step.hidden = !on;
+  if (on) gauge(pie, p);
+  what.textContent = on && p ? stepped(p) + (lead ? ` · ${lead}` : "") : "";
+  step.classList.toggle("bare", !what.textContent);
+  box.hidden = !text && !on;
+}
+// A job's line at the foot of the window, with its pie while it waits or runs and where it says it is, which goes a
+// while after the job ends.
+let hiding;
 function tell(j, more = "") {
-  const bar = document.getElementById("job");
-  bar.textContent = `${JOBS[j.kind] || j.kind}${say("：", ": ")}${STATES[j.state]}${more}`;
-  bar.hidden = false;
-  if (j.state === "done" || j.state === "failed") setTimeout(() => { bar.hidden = true; }, j.state === "done" ? 2500 : 12000);
+  const box = document.getElementById("job"), on = j.state === "queued" || j.state === "running", p = j.state === "running" ? j.progress : null;
+  clearTimeout(hiding);
+  report(box, `${JOBS[j.kind] || j.kind}${p ? "" : say("：", ": ") + STATES[j.state] + more}`, on, p);
+  if (j.state === "done" || j.state === "failed") hiding = setTimeout(() => { box.hidden = true; }, j.state === "done" ? 2500 : 12000);
 }
 // A job followed until it ends. A poll that gets no answer, or one that says the service failed, is made again after
 // the pause, as a poll of the trip is, and a job the service no longer knows has ended for the page.
@@ -357,7 +495,7 @@ async function trips() {
   const starts = !accounts() || list.filter(t => t.role === "owner").length < me.trips;
   view.innerHTML = `<h1>${say("旅行", "Trips")}</h1><p class="quiet">${say("每一天自动做好封面、组图和视频，挑一组发出去。", "Each day comes with its covers, carousel and movie made. Choose one and post it.")}</p>
     <p class="quiet" id="unknown" hidden></p>
-    <div class="cards" style="margin-top:22px">${list.map((t, i) => `<a class="card" href="#/trip/${esc(t.trip)}">
+    <div class="cards spaced">${list.map((t, i) => `<a class="card" href="#/trip/${esc(t.trip)}">
       ${faces[i] instanceof Error ? `<div class="picture empty">${say("没读到", "Could not be read")}</div>`
         : faces[i] ? `<img class="picture" loading="lazy" src="${esc(faces[i])}" alt="">` : `<div class="picture empty">${t.prepared ? say("还没做哪一天", "No day made yet") : say("还没整理", "Not sorted yet")}</div>`}
       <b>${esc(t.title)}</b><span>${esc(t.city)} · ${say(`${t.photos} 张照片`, many(t.photos, "photo"))}${t.role === "viewer" ? say(" · 只能看", " · View\u00a0only") : ""}</span></a>`).join("")
@@ -369,7 +507,12 @@ async function trips() {
       <label>${say("时区", "Time zone")}</label><input name="zone" value="${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}">
       <label>${say("旅伴（可不填，例如 a=小李, b=小王）", "Travellers (optional, such as a=Sam, b=Alex)")}</label><input name="members">
       <div class="row"><button>${say("建好", "Create")}</button></div><p id="msg" class="quiet"></p></form></details>`
-      : me.trips ? `<p class="quiet">${say(`你能建的 ${me.trips} 趟旅行都建好了。`, me.trips === 1 ? "You have started the one trip you can." : `You have started all ${me.trips} trips you can.`)}</p>` : ""}`;
+      : me.trips ? `<p class="quiet">${say(`你能建的 ${me.trips} 趟旅行都建好了。`, me.trips === 1 ? "You have started the one trip you can." : `You have started all ${me.trips} trips you can.`)}</p>` : ""}
+    ${accounts() ? `<details class="fold"><summary>${say("加入一趟旅行", "Join a trip")}</summary><form class="box" id="joining">
+      <label>${say("加入码，发起人那里显示的六位数字，每分钟换一次", "Join code, the six digits the organiser shows, which change every minute")}</label>
+      <input name="code" class="digits" inputmode="numeric" maxlength="7" required autocomplete="off" spellcheck="false">
+      <div class="row"><button>${say("请求加入", "Ask to join")}</button></div><p id="joinmsg" class="quiet"></p></form></details>` : ""}`;
+  if (accounts()) document.getElementById("joining").onsubmit = e => { e.preventDefault(); joinBy(e.target, document.getElementById("joinmsg")); };
   if (unknown.length) {
     unread(document.getElementById("unknown"), say(`有 ${unknown.length} 趟旅行没读到：${cause(unknown[0])}。`,
       `${unknown.length === 1 ? "A trip" : `${unknown.length} trips`} could not be read: ${cause(unknown[0])}`), () => route());
@@ -482,9 +625,15 @@ function progress(t) {
     : say(`正在整理照片${t.prepare_makes_days ? "，整理好以后每一天会自己做出来" : ""}。`, `Sorting the photos${t.prepare_makes_days ? ". Each day is made by itself once they are sorted" : ""}.`);
   return making ? say(`正在做这趟旅行的 ${making} 天，做好一天就出来一天。`, `Making ${many(making, "day")} of this trip. Each appears as soon as it is made.`) : "";
 }
+function busy(box, t) {
+  const text = progress(t), p = t.progress && t.progress.kind === (t.preparing ? "prepare" : "day") ? t.progress : null;
+  report(box, text, Boolean(text), p, p && p.date ? dated(p.date) : "");
+}
 
 // The timer of the next poll of the trip, and how many follows have begun, so that only the latest goes on.
 let ticking, tracking = 0;
+// How many pages have opened, so that the polls of a page stop once another opens.
+let paging = 0;
 // While the service prepares a trip or makes its days, or what the day of date leaves for later, a page follows the
 // trip every few seconds until it is done. A poll that fails is made again at the next tick.
 function track(t, then, date) {
@@ -521,8 +670,42 @@ const LANG = say({zh: "中文", en: "英文"}, {zh: "Chinese", en: "English"});
 const BOOK = say({"album.pdf": "画册 PDF", "spreads.pdf": "跨页 PDF", "review.html": "选片和改动", "adjustments.html": "调色前后"},
   {"album.pdf": "Album PDF", "spreads.pdf": "Spreads PDF", "review.html": "Picks and changes", "adjustments.html": "Colour before and after"});
 const books = (name, t) => t.withheld ? "" : t.book.map(f => `<a href="${ROOT}trips/${esc(name)}/book/${f}" target="_blank">${BOOK[f]}</a>`).join(" · ");
-const invitesTable = list => list.length ? `<h3>${say("还没用完的邀请", "Invites still open")}</h3><table>${list.map(i => `<tr><td>${ROLE[i.role] || esc(i.role)}</td>
-  <td>${say(`还能用 ${i.left} 次，${dateOf(i.until)}以前有效`, `${many(i.left, "use")} left, valid until ${dateOf(i.until)}`)}</td><td><button class="small light" data-uninvite="${esc(i.id)}">${say("收回", "Cancel")}</button></td></tr>`).join("")}</table>` : "";
+// A QR code of a text drawn as SVG, each row's runs of dark modules as rectangles of one path on its quiet zone, which
+// the pages' styles colour.
+const drawn = text => {
+  const rows = qr(text), n = rows.length;
+  let d = "";
+  rows.forEach((row, y) => {
+    for (let x = 0; x < n; x++) {
+      if (!row[x]) continue;
+      let w = 1;
+      while (row[x + w]) w++;
+      d += `M${x} ${y}h${w}v1h-${w}z`;
+      x += w - 1;
+    }
+  });
+  return `<svg class="qr" viewBox="-4 -4 ${n + 8} ${n + 8}" role="img" aria-label="${say("邀请链接的二维码", "QR code of the invite link")}"><rect x="-4" y="-4" width="${n + 8}" height="${n + 8}" rx="2"/><path d="${d}"/></svg>`;
+};
+// The service gives a link at the address its settings name, which friends outside its private network reach.
+const linked = i => i.link || location.origin + location.pathname + "#/join/" + i.code;
+// A trip's invite links, the latest first, each with its QR code, then the invites made before links asked, which let
+// people in at once, with the uses they have left.
+const invitesList = list => {
+  const links = list.filter(i => i.asks).sort((a, b) => b.until.localeCompare(a.until)), before = list.filter(i => !i.asks);
+  return (links.length ? `<h3>${say("邀请链接", "Invite links")}</h3>${links.map(i => `<div class="invite">${drawn(linked(i))}<div class="about">
+      <p>${ROLE[i.role] || esc(i.role)} · ${say(`${dateOf(i.until)}以前有效`, `valid until ${dateOf(i.until)}`)}</p>
+      <div class="row"><input class="link" readonly value="${esc(linked(i))}"><button type="button" class="small" data-copy>${say("复制", "Copy")}</button>
+        ${navigator.share ? `<button type="button" class="small light" data-share="${esc(i.role)}">${say("发给朋友", "Share")}</button>` : ""}
+        <button type="button" class="small light" data-uninvite="${esc(i.id)}">${say("收回", "Withdraw")}</button></div></div></div>`).join("")}` : "")
+    + (before.length ? `<h3>${say("以前的邀请", "Earlier invites")}</h3><table>${before.map(i => `<tr><td>${ROLE[i.role] || esc(i.role)}</td>
+      <td>${say(`还能用 ${i.left} 次，${dateOf(i.until)}以前有效`, `${many(i.left, "use")} left, valid until ${dateOf(i.until)}`)}</td>
+      <td><button class="small light" data-uninvite="${esc(i.id)}">${say("收回", "Cancel")}</button></td></tr>`).join("")}</table>` : "");
+};
+const WAY = say({link: "用链接", code: "用加入码"}, {link: "by link", code: "by code"});
+// The requests to join a trip that wait for its organiser, the oldest first.
+const askingTable = list => list.length ? `<h3>${say("等你同意", "Waiting for you")}</h3><table class="asks">${list.map(r => `<tr>
+  <td><b>${esc(r.name)}</b><br><small>${[KIND[r.kind] || esc(r.kind), timed(r.asked), WAY[r.way] || esc(r.way), ROLE[r.role] || esc(r.role)].join(" · ")}</small></td>
+  <td class="answers"><button class="small" data-answer="approve" data-id="${esc(r.id)}">${say("同意", "Approve")}</button><button class="small light" data-answer="decline" data-id="${esc(r.id)}">${say("不同意", "Decline")}</button></td></tr>`).join("")}</table>` : "";
 
 // What a field holds, copied by the clipboard where the page may use it, else as the browser copies what is selected.
 async function copy(field, button) {
@@ -540,8 +723,14 @@ async function trip(name) {
   // Every device of a household owns every trip. With accounts a viewer looks, and only the owner makes the book,
   // invites, takes people out and removes the trip.
   const role = t.role || "owner", adds = role !== "viewer", owns = role === "owner";
-  const [people, invites] = accounts() ? await Promise.all([api(`trips/${name}/people`), owns ? api(`trips/${name}/invites`) : []]) : [[], []];
+  let [people, invites, asked] = accounts() ? await Promise.all([api(`trips/${name}/people`), ...(owns ? [api(`trips/${name}/invites`), api(`trips/${name}/requests`)] : [])])
+    : [[]];
+  invites ||= [];
+  asked ||= [];
   const names = Object.fromEntries(people.map(p => [p.person, p.name]));
+  const folk = () => people.map(p => `<tr><td>${esc(p.name)}${p.you ? say("（你）", " (you)") : ""}</td><td>${ROLE[p.role] || esc(p.role)}</td><td>${p.role !== "owner" && (owns || p.you)
+    ? `<button class="small light" data-out="${esc(p.person)}">${p.you ? say("离开这趟旅行", "Leave this trip") : say("移出", "Remove")}</button>` : ""}</td></tr>`).join("");
+  const folks = () => say(`${people.length} 位`, many(people.length, "person", "people")) + (asked.length ? say(` · ${asked.length} 个请求`, ` · ${asked.length} waiting`) : "");
   // A roll of originals, which with accounts the service names by the id of the person whose device sent it. A name
   // in Chinese takes no space before 的, as before 定的.
   const roll = d => {
@@ -560,17 +749,18 @@ async function trip(name) {
       <button id="prepare" class="light">${t.prepared ? say("重新整理", "Sort again") : say("整理照片", "Sort photos")}</button></div>
     <p class="quiet" id="unsorted" hidden></p>
     <div id="upbox" hidden><div class="bar"><i id="up"></i></div><p id="upmsg" class="quiet"></p></div>` : ""}
-    <p class="quiet progress" id="progress">${progress(t)}</p>
+    <div class="quiet progress" id="progress" hidden></div>
     <h2>${say("每一天", "Days")}</h2><div id="days">${cards(name, t)}</div>
-    ${accounts() ? `<details class="fold" id="people"><summary>${owns ? say("一起的人和邀请", "People and invites") : say("一起的人", "People")}<small>${say(`${people.length} 位`, many(people.length, "person", "people"))}</small></summary>
-      <table>${people.map(p => `<tr><td>${esc(p.name)}${p.you ? say("（你）", " (you)") : ""}</td><td>${ROLE[p.role] || esc(p.role)}</td><td>${p.role !== "owner" && (owns || p.you)
-        ? `<button class="small light" data-out="${esc(p.person)}">${p.you ? say("离开这趟旅行", "Leave this trip") : say("移出", "Remove")}</button>` : ""}</td></tr>`).join("")}</table>
-      ${owns ? `<h3>${say("邀请朋友", "Invite friends")}</h3><form class="box" id="invite"><label>${say("请朋友来做", "Invite them as")}</label><select name="role">
+    ${accounts() ? `<details class="fold" id="people"><summary>${owns ? say("一起的人和邀请", "People and invites") : say("一起的人", "People")}<small id="folks">${folks()}</small></summary>
+      ${owns ? `<div id="asking">${askingTable(asked)}</div>` : ""}
+      <table id="folk">${folk()}</table>
+      ${owns ? `<h3>${say("邀请朋友", "Invite friends")}</h3><p class="quiet">${say("打开链接、扫了二维码或者填了加入码的人会出现在上面，你同意以后才能进来。链接在旁边写的日期以前有效，加入码每分钟换一次。",
+          "Whoever opens a link, scans its QR code or enters the join code appears above, and comes in once you approve them. A link works until the date beside it, and the join code changes every minute.")}</p>
+        <form class="box" id="invite"><label>${say("请朋友来做", "Invite them as")}</label><select name="role">
           <option value="contributor">${say("参与者，能加照片、整理照片、改每一天的字", "Contributor: adds photos and words")}</option><option value="viewer">${say("观看者，能看每一天，下载组图和视频", "Viewer: sees and downloads")}</option></select>
-        <div class="row numbers"><label>${say("链接能用几次", "Uses")}</label><input name="uses" type="number" min="1" max="20" value="1">
-          <label>${say("几天内有效", "Days")}</label><input name="days" type="number" min="1" max="30" value="7"></div>
-        <div class="row"><button>${say("生成邀请链接", "Make an invite link")}</button></div><div id="invited"></div></form>
-        <div id="invites">${invitesTable(invites)}</div>` : ""}</details>` : ""}
+        <div class="row"><button>${say("生成邀请链接", "Make an invite link")}</button><button type="button" class="light" id="show">${say("显示加入码", "Show a join code")}</button></div>
+        <p class="quiet" id="invited" hidden></p><div id="shown" hidden></div></form>
+        <div id="invites">${invitesList(invites)}</div>` : ""}</details>` : ""}
     ${adds ? `<details class="fold" id="originals"><summary>${say("原片", "Originals")}<small>${owns ? say("撤回其中任何一张", "Withdraw any of them") : say("撤回你发的", "Withdraw the ones you sent")}</small></summary><div id="sent"></div></details>` : ""}
     ${adds || t.book.length ? `<details class="fold"><summary>${adds ? say("设置和整本书", "Settings and the book") : say("整本书", "The book")}</summary>
       ${adds ? `<label>${say("这台设备的名字（相机、手机甲……，同一台设备一直用同一个名字）", "This device's name (camera, phone-a…, the same name for the same device every time)")}</label><input id="device" value="${esc(deviceName)}" placeholder="camera">` : ""}
@@ -583,11 +773,12 @@ async function trip(name) {
       ${owns ? `<div class="row"><button id="drop" class="light danger">${say("删除这趟旅行", "Delete this trip")}</button></div>` : ""}
     </details>` : ""}`;
   const $ = id => document.getElementById(id);
+  busy($("progress"), t);
   const update = now => {
     $("counts").innerHTML = counts(now);
     $("held").hidden = !held(now);
     $("held").textContent = held(now);
-    $("progress").textContent = progress(now);
+    busy($("progress"), now);
     $("days").innerHTML = cards(name, now);
     if ($("book")) $("book").innerHTML = books(name, now);
     if ($("make")) $("make").disabled = !now.prepared || Boolean(now.withheld);
@@ -700,12 +891,94 @@ async function trip(name) {
     };
   }
   if (accounts()) {
-    $("people").onclick = async e => {
-      const out = e.target.closest("[data-out]"), back = e.target.closest("[data-uninvite]");
+    const fold = $("people"), round = paging, current = () => round === paging && fold.isConnected;
+    // The requests that wait, read again every few seconds while the fold is open, as people ask.
+    let polling, drawnAsks = askingTable(asked);
+    const asks = async () => {
+      const now = await api(`trips/${name}/requests`);
+      if (!current()) return;
+      asked = now;
+      if (askingTable(asked) !== drawnAsks) $("asking").innerHTML = drawnAsks = askingTable(asked);
+      $("folks").textContent = folks();
+    };
+    const poll = () => {
+      clearTimeout(polling);
+      polling = setTimeout(() => {
+        if (current() && fold.open) asks().then(() => { heard(); poll(); }, err => { if (err.message !== SIGNED_OUT) { unheard(err); poll(); } });
+      }, 4000);
+    };
+    // The trip's join code, asked for again as each one ends, since it works only while a page shows it, with the
+    // seconds it has left and a pie of them. It goes once the fold closes or the page does.
+    const shown = $("shown");
+    let ticker = null, ends = 0, step = 60, fetching = false;
+    const unshow = () => {
+      if (!ticker) return;
+      clearInterval(ticker);
+      ticker = null;
+      shown.hidden = true;
+      shown.replaceChildren();
+      post(`trips/${name}/code/remove`).catch(() => {});
+    };
+    const code = async () => {
+      fetching = true;
+      const made = await post(`trips/${name}/code`, {role: $("invite").elements.role.value}).catch(err => err);
+      fetching = false;
+      if (!ticker) return;
+      if (made instanceof Error) {
+        if (made.message === SIGNED_OUT || made.status && made.status < 500) {
+          unshow();
+          $("invited").hidden = false;
+          $("invited").textContent = say(`加入码停了：${cause(made)}。`, `The join code stopped: ${cause(made)}`);
+          return;
+        }
+        ends = performance.now() + 3000;
+        $("codeabout").textContent = say(`没读到下一个码：${cause(made)}。还在接着试。`, `Could not read the next code: ${cause(made)} Still trying.`);
+        return;
+      }
+      step = made.step;
+      ends = performance.now() + made.left * 1000;
+      $("digits").textContent = `${made.code.slice(0, 3)} ${made.code.slice(3)}`;
+      $("codestep").hidden = false;
+      $("codeabout").textContent = made.paused ? say("这个码被填错太多次了，十分钟之内谁填它都不算数。", "Too many wrong codes were entered for it, so for ten minutes it lets nobody ask.")
+        : say(`填这个码的人请求以${ROLE[made.role]}的身份加入。这一页开着的时候它才有效。`, `Whoever enters it asks to join as a ${ROLE[made.role].toLowerCase()}. It works only while this page shows it.`);
+      tick();
+    };
+    const tick = () => {
+      if (!current() || !fold.open) return unshow();
+      const left = Math.max(0, (ends - performance.now()) / 1000), whole = Math.ceil(left), pie = $("codepie");
+      pie.style.setProperty("--share", Math.min(1, left / step).toFixed(4));
+      pie.setAttribute("aria-valuemax", step);
+      pie.setAttribute("aria-valuenow", whole);
+      pie.setAttribute("aria-valuetext", say(`还有 ${whole} 秒`, `${many(whole, "second")} left`));
+      $("codeleft").textContent = say(`${whole} 秒后换新码`, `New code in ${whole} s`);
+      if (left <= 0 && !fetching) code();
+    };
+    fold.ontoggle = () => {
+      if (!owns) return;
+      if (fold.open) { asks().catch(() => {}); poll(); } else { clearTimeout(polling); unshow(); }
+    };
+    fold.onclick = async e => {
+      const out = e.target.closest("[data-out]"), back = e.target.closest("[data-uninvite]"), answer = e.target.closest("[data-answer]");
+      const copying = e.target.closest("[data-copy]"), sharing = e.target.closest("[data-share]");
+      if (copying) return copy(copying.closest(".invite").querySelector(".link"), copying);
+      if (sharing) {
+        return navigator.share({title: say("梧桐记", "Sycamo"), url: sharing.closest(".invite").querySelector(".link").value,
+          text: say(`${sharing.dataset.share === "viewer" ? "来看看" : "来一起记"}“${t.title}”`, `${sharing.dataset.share === "viewer" ? "Come and see" : "Come and add to"} “${t.title}”`)}).catch(() => {});
+      }
+      if (answer) {
+        for (const b of answer.closest("td").querySelectorAll("button")) b.disabled = true;
+        try {
+          await post(`trips/${name}/requests/${encodeURIComponent(answer.dataset.id)}/${answer.dataset.answer}`);
+          if (answer.dataset.answer === "approve") { people = await api(`trips/${name}/people`); $("folk").innerHTML = folk(); }
+        } catch (err) { alert(say("没成：", "That did not work: ") + why(err)); }
+        return asks().catch(() => {});
+      }
       if (back) {
         back.disabled = true;
-        try { await post(`trips/${name}/invites/${back.dataset.uninvite}/remove`); back.closest("tr").remove(); }
-        catch (err) { back.disabled = false; alert(say("没收回：", "Not cancelled: ") + why(err)); }
+        try {
+          await post(`trips/${name}/invites/${back.dataset.uninvite}/remove`);
+          $("invites").innerHTML = invitesList(invites = await api(`trips/${name}/invites`));
+        } catch (err) { back.disabled = false; alert(say("没收回：", "Not withdrawn: ") + why(err)); }
         return;
       }
       const p = out && people.find(x => x.person === out.dataset.out);
@@ -717,23 +990,29 @@ async function trip(name) {
         if (p.you) location.hash = "#/"; else route();
       } catch (err) { alert(say("没成：", "That did not work: ") + why(err)); }
     };
-    if (owns) $("invite").onsubmit = async e => {
-      e.preventDefault();
-      const f = new FormData(e.target), box = $("invited");
-      try {
-        const made = await post(`trips/${name}/invites`, {role: f.get("role"), uses: +f.get("uses"), days: +f.get("days")});
-        // The service gives the link at the address its settings name, which friends outside its private network reach.
-        const link = made.link || location.origin + location.pathname + "#/join/" + made.code;
-        box.innerHTML = `<p class="quiet">${say(`把这个链接发给朋友。它${made.uses > 1 ? `能用 ${made.uses} 次` : "只能用一次"}，${dateOf(made.until)}以前有效，只在这里出现这一次。`,
-          `Send this link to your friends. It works ${made.uses > 1 ? `${made.uses} times` : "once"}, until ${dateOf(made.until)}, and is shown only this once.`)}</p>
-          <div class="row"><input class="link" id="link" readonly value="${esc(link)}"><button type="button" class="small" id="copy">${say("复制", "Copy")}</button>
-          ${navigator.share ? `<button type="button" class="small light" id="share">${say("发给朋友", "Share")}</button>` : ""}</div>`;
-        $("copy").onclick = () => copy($("link"), $("copy"));
-        if (navigator.share) $("share").onclick = () => navigator.share({title: say("梧桐记", "Sycamo"),
-          text: say(`${made.role === "viewer" ? "来看看" : "来一起记"}“${t.title}”`, `${made.role === "viewer" ? "Come and see" : "Come and add to"} “${t.title}”`), url: link}).catch(() => {});
-        $("invites").innerHTML = invitesTable(await api(`trips/${name}/invites`));
-      } catch (err) { box.textContent = say("没生成：", "Not made: ") + why(err); }
-    };
+    if (owns) {
+      $("invite").onsubmit = async e => {
+        e.preventDefault();
+        const said = $("invited");
+        try {
+          await post(`trips/${name}/invites`, {role: e.target.elements.role.value});
+          said.hidden = true;
+          $("invites").innerHTML = invitesList(invites = await api(`trips/${name}/invites`));
+        } catch (err) { said.hidden = false; said.textContent = say("没生成：", "Not made: ") + why(err); }
+      };
+      $("show").onclick = () => {
+        if (ticker) return;
+        $("invited").hidden = true;
+        shown.innerHTML = `<p class="code" id="digits">··· ···</p><p class="step" id="codestep" hidden><span class="pie" id="codepie" role="progressbar" aria-valuemin="0"></span><span id="codeleft"></span></p>
+          <p class="quiet" id="codeabout"></p><div class="row"><button type="button" class="small light" id="unshow">${say("不再显示", "Stop showing")}</button></div>`;
+        shown.hidden = false;
+        ticker = setInterval(tick, 250);
+        code();
+      };
+      shown.onclick = e => { if (e.target.closest("#unshow")) unshow(); };
+      // The role chosen while the code shows is the one it asks for from then on.
+      $("invite").elements.role.onchange = () => { if (ticker && !fetching) code(); };
+    }
   }
   track(t, update);
 }
@@ -841,12 +1120,24 @@ async function day(name, date) {
       <p class="quiet">${now ? says[now]
         : can ? say("选出这一天最好的照片，做成十几种封面、一组图和一段视频，每种样式各一套，挑一组发。",
           "Sycamo picks the day's best photos and makes a dozen or more covers, a carousel and a movie, one set in each look. Choose one and post it.")
-          : say("参与这趟旅行的人做好这一天以后，就能在这里看。", "Once someone on this trip makes this day, you can see it here.")}</p>${now || !can ? ""
+          : say("参与这趟旅行的人做好这一天以后，就能在这里看。", "Once someone on this trip makes this day, you can see it here.")}</p>
+      <div class="quiet progress" id="making" hidden></div>${now || !can ? ""
         : `<button id="go">${say("做这一天", "Make this day")}</button>`}</div>${can ? settingsFold(on, made) : ""}`;
     const make = () => build(name, date).catch(() => {});
     if (!now && can) document.getElementById("go").onclick = make;
     if (can) document.getElementById("again").onclick = make;
-    const wait = later => (later.days[date] && !doing(later, date) ? route() : track(later, wait));
+    // A day that waits for the sorting shows how far the sorting has gone.
+    const making = later => {
+      const state = stage(later, date) || (waits(later) ? "waits" : ""), p = later.progress;
+      report(document.getElementById("making"), "", Boolean(state),
+        p && (state === "waits" ? p.kind === "prepare" : p.kind === "day" && p.date === date) ? p : null);
+    };
+    making(t);
+    const wait = later => {
+      if (later.days[date] && !doing(later, date)) return route();
+      making(later);
+      track(later, wait);
+    };
     track(t, wait);
     return;
   }
@@ -877,6 +1168,8 @@ async function day(name, date) {
   // What the day leaves for later, which comes in here once the service has made it, and whether it is making it.
   const left = () => record.later || [];
   let following = Boolean((t.later || {})[date]);
+  const partOf = now => (now.progress && now.progress.kind === "later" && now.progress.date === date ? now.progress : null);
+  let parting = partOf(t);
   const lives = () => record.carousel.filter(c => c.live && c.live.file).length;
   // What each page shows, by the SHA-256 of its photographs. A page of a day made before pages said so shows its
   // own photograph, and the food page its plates.
@@ -935,7 +1228,7 @@ async function day(name, date) {
   };
   const lines = record.carousel.filter(c => said[c.number]).map((c, k) => {
     const p = said[c.number];
-    return `<label class="caption"><i class="thumb" style="${esc(square(c))}"></i>
+    return `<label class="caption"><i class="thumb" data-square="${esc(square(c))}"></i>
       <input data-sha="${esc(p.sha256)}" data-was="${esc(p.caption || "")}" value="${esc(p.caption || "")}" placeholder="${esc(p.place || (can ? say("写一句", "Write a line") : ""))}"
         maxlength="40" enterkeyhint="done" aria-label="${say(`第 ${k + 1} 张照片的一句`, `Line for photo ${k + 1}`)}"${ro}></label>`;
   }).join("");
@@ -970,7 +1263,7 @@ async function day(name, date) {
           : say("这一天排队重做", "This day is queued to be made again")}${say("，做好以后在这里换成新的。", ". The new one takes its place here once it is made.")}</span>`
           : stale(made, t) ? `<span>${stale(made, t)}${waits(t) || !can ? "" : say("", " ") + AGAIN}</span>${waits(t) || !can ? ""
             : `<button id="redo" class="small">${say("为大家重做这一天", "Make the day again for everyone")}</button>`}` : ""}</div>
-        <p class="quiet coming" id="coming" hidden></p>
+        <div class="quiet coming" id="coming" hidden></div>
         <h3>${say("封面", "Cover")}</h3><p class="quiet" id="recover" hidden></p><div class="strip" id="covers"></div>
         <h3>${say("样式", "Look")}</h3><div class="strip" id="looks"></div>
         <h3>${say("页面<small>点一下隐藏或放回，按住拖动换顺序</small>", "Pages<small>Tap to hide or bring back, hold and drag to reorder</small>")}</h3><div class="pages" id="pages"></div>
@@ -992,6 +1285,7 @@ async function day(name, date) {
         "Choose one of the photos the day did not pick. A swap changes the day for everyone on the trip, not only your version: the day is made again for everyone.")}</p>
       <div class="passed" id="passed"></div>
       <div class="row"><button id="swapgo" disabled>${say("为大家换上这张", "Swap it for everyone")}</button><button id="swapno" class="light">${say("取消", "Cancel")}</button></div></dialog>`;
+  view.querySelectorAll("[data-square]").forEach(i => { i.style.cssText = i.dataset.square; });
   const $ = id => document.getElementById(id);
   const strip = $("slides"), note = $("note"), troubled = $("trouble");
   const at = () => Math.round(strip.scrollLeft / Math.max(1, strip.clientWidth));
@@ -1640,12 +1934,11 @@ async function day(name, date) {
   if (redo) redo.onclick = remake;
   // What the day leaves for later, said above the choices while the service makes it, or that it was not made.
   function upcoming() {
-    const parts = following || !stale(made, t) ? left() : [], line = $("coming"), one = parts.length === 1 && parts[0] === "video";
-    line.hidden = !parts.length;
-    line.textContent = !parts.length ? "" : following
+    const parts = following || !stale(made, t) ? left() : [], one = parts.length === 1 && parts[0] === "video";
+    report($("coming"), !parts.length ? "" : following
       ? say(`${parted(parts)}还在做，做好就在这里出来。`, `${parted(parts)} ${one ? "is" : "are"} still being made, and ${one ? "comes" : "come"} in here once made.`)
       : say(`${parted(parts)}没做成。${can ? "在“设置”里重做这一天，会再做一次。" : ""}`,
-        `${parted(parts)} could not be made.${can ? ` Make the day again under Settings to make ${one ? "it" : "them"}.` : ""}`);
+        `${parted(parts)} could not be made.${can ? ` Make the day again under Settings to make ${one ? "it" : "them"}.` : ""}`), following && parts.length > 0, parting);
     paintFilm();
   }
   // What the day left for later comes in once it is made, and what is chosen on the page stays as it is. A read that
@@ -1675,6 +1968,7 @@ async function day(name, date) {
       return;
     }
     following = Boolean((later.later || {})[date]);
+    parting = partOf(later);
     if (again && again.made === made.made && again.later.length < left().length) arrive(); else upcoming();
     track(later, wait, date);
   };
@@ -1800,15 +2094,20 @@ let keepWords = null, carried = false;
 async function route() {
   clearTimeout(ticking);
   tracking++;
+  paging++;
   heard();
   carried = Boolean(keepWords && location.hash === opened && keepWords());
   keepWords = null;
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
   try {
-    if (parts[0] === "join" && parts[1]) return await join(parts[1]);
+    if (parts[0] === "join") return await join(parts[1]);
     me = await api("me");
-    document.getElementById("who").innerHTML = me.person ? `<a href="#/me">${esc(me.name)}</a>` : esc(me.device);
-    if (parts[0] === "trip" && parts[1]) await trip(parts[1]);
+    // A device that waits on its request to join a trip may only learn how the request stands.
+    if (me.request && location.hash !== "#/wait/" + me.request) history.replaceState(null, "", "#/wait/" + me.request);
+    document.getElementById("who").innerHTML = me.person ? `<a href="#/me">${esc(me.name)}</a>` : me.request ? "" : esc(me.device);
+    if (me.request) pending(me.request);
+    else if (parts[0] === "wait" && parts[1] && accounts()) pending(parts[1]);
+    else if (parts[0] === "trip" && parts[1]) await trip(parts[1]);
     else if (parts[0] === "day" && parts[1] && parts[2]) await day(parts[1], parts[2]);
     else if (parts[0] === "me" && accounts()) await account();
     else await trips();
