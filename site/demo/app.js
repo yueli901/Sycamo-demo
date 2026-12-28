@@ -749,6 +749,17 @@ async function trip(name) {
   const folk = () => people.map(p => `<tr><td>${esc(p.name)}${p.you ? say("（你）", " (you)") : ""}</td><td>${ROLE[p.role] || esc(p.role)}</td><td>${p.role !== "owner" && (owns || p.you)
     ? `<button class="small light" data-out="${esc(p.person)}">${p.you ? say("离开这趟旅行", "Leave this trip") : say("移出", "Remove")}</button>` : ""}</td></tr>`).join("");
   const folks = () => say(`${people.length} 位`, many(people.length, "person", "people")) + (asked.length ? say(` · ${asked.length} 个请求`, ` · ${asked.length} waiting`) : "");
+  // Whether the trip's faces are told apart, which waits until everyone in it agreed, and the caller's own answer.
+  let faces = accounts() ? await api(`trips/${name}/faces`).catch(() => null) : null;
+  const facing = () => {
+    if (!faces || faces.never) return "";
+    const mine = faces.people.find(p => p.you)?.agreed, left = faces.people.filter(p => !p.agreed).map(p => p.name || "?");
+    return `<h3>${say("分辨人脸", "Telling faces apart")}</h3><p class="quiet">${say("分辨人脸时，这趟旅行会认出反复出现的脸，让每一天多留同行人的照片。要旅行里每个人都同意，有人收回同意或者有还没同意的人加入，就马上停下，并删掉分辨出来的结果。",
+        "When faces are told apart, this trip notices the faces that come back, so its days keep more photos of the people in it. It needs everyone in the trip to agree, and stops at once, deleting what it found, when anyone takes it back or someone joins who has not agreed.")}</p>
+      <p class="quiet">${faces.on ? say("现在在分辨：每个人都同意了。", "Faces are told apart now: everyone agreed.")
+        : say(`现在不分辨。还要${left.join("、")}同意。`, `Faces are not told apart now. Still to agree: ${left.join(", ")}.`)}</p>
+      <div class="row"><button class="small light" data-faces="${mine ? "no" : "yes"}">${mine ? say("收回我的同意", "Take back my agreement") : say("我同意", "I agree")}</button></div>`;
+  };
   // A roll of originals, which with accounts the service names by the id of the person whose device sent it. A name
   // in Chinese takes no space before 的, as before 定的.
   const roll = d => {
@@ -775,6 +786,7 @@ async function trip(name) {
     ${accounts() ? `<details class="fold" id="people"><summary>${owns ? say("一起的人和邀请", "People and invites") : say("一起的人", "People")}<small id="folks">${folks()}</small></summary>
       ${owns ? `<div id="asking">${askingTable(asked)}</div>` : ""}
       <table id="folk">${folk()}</table>
+      <div id="faces">${facing()}</div>
       ${owns ? `<h3>${say("邀请朋友", "Invite friends")}</h3><p class="quiet">${say("打开链接、扫了二维码或者填了加入码的人会出现在上面，你同意以后才能进来。链接在旁边写的日期以前有效，加入码每分钟换一次。",
           "Whoever opens a link, scans its QR code or enters the join code appears above, and comes in once you approve them. A link works until the date beside it, and the join code changes every minute.")}</p>
         <form class="box" id="invite"><label>${say("请朋友来做", "Invite them as")}</label><select name="role">
@@ -1018,8 +1030,16 @@ async function trip(name) {
     };
     fold.onclick = async e => {
       const out = e.target.closest("[data-out]"), back = e.target.closest("[data-uninvite]"), answer = e.target.closest("[data-answer]");
-      const copying = e.target.closest("[data-copy]"), sharing = e.target.closest("[data-share]");
+      const copying = e.target.closest("[data-copy]"), sharing = e.target.closest("[data-share]"), facesAsked = e.target.closest("[data-faces]");
       if (copying) return copy(copying.closest(".invite").querySelector(".link"), copying);
+      if (facesAsked) {
+        facesAsked.disabled = true;
+        try {
+          faces = await post(`trips/${name}/faces`, {agree: facesAsked.dataset.faces === "yes"});
+          $("faces").innerHTML = facing();
+        } catch (err) { facesAsked.disabled = false; alert(say("没成：", "That did not work: ") + why(err)); }
+        return;
+      }
       if (sharing) {
         return navigator.share({title: say("梧桐记", "Sycamo"), url: sharing.closest(".invite").querySelector(".link").value,
           text: say(`${sharing.dataset.share === "viewer" ? "来看看" : "来一起记"}“${t.title}”`, `${sharing.dataset.share === "viewer" ? "Come and see" : "Come and add to"} “${t.title}”`)}).catch(() => {});
@@ -1028,7 +1048,11 @@ async function trip(name) {
         for (const b of answer.closest("td").querySelectorAll("button")) b.disabled = true;
         try {
           await post(`trips/${name}/requests/${encodeURIComponent(answer.dataset.id)}/${answer.dataset.answer}`);
-          if (answer.dataset.answer === "approve") { people = await api(`trips/${name}/people`); $("folk").innerHTML = folk(); }
+          if (answer.dataset.answer === "approve") {
+            [people, faces] = await Promise.all([api(`trips/${name}/people`), api(`trips/${name}/faces`).catch(() => null)]);
+            $("folk").innerHTML = folk();
+            $("faces").innerHTML = facing();
+          }
         } catch (err) { alert(say("没成：", "That did not work: ") + why(err)); }
         return asks().catch(() => {});
       }
@@ -2088,6 +2112,7 @@ async function build(name, date) {
 async function account() {
   const [devices, list] = await Promise.all([api("devices"), api("trips")]);
   const titles = Object.fromEntries(list.map(t => [t.trip, t.title])), ours = list.filter(t => t.role !== "viewer");
+  const always = () => me.faces ? say("不再为每一趟旅行同意", "Stop agreeing for every trip") : say("为我在的每一趟旅行同意", "Agree for every trip I am in");
   view.innerHTML = `<nav class="crumbs"><a href="#/">‹ ${say("旅行", "Trips")}</a></nav><h1>${esc(me.name)}</h1>
     <h2>${say("登录着的设备", "Signed-in devices")}</h2><table id="devices">${devices.map(d => `<tr><td>${KIND[d.kind] || esc(d.kind)}${d.this ? say("（这一台）", " (this one)") : ""}</td>
       <td>${d.added ? say(dateOf(d.added) + "登录", "Signed in " + dateOf(d.added)) : ""}${d.scope === "upload" ? `<br><small class="quiet">${say(`只能往“${esc(titles[d.trip] || d.trip)}”发原片，${dateOf(d.until)}以前${d.bytes ? `，已发 ${sized(d.sent)}，最多 ${sized(d.bytes)}` : ""}`,
@@ -2103,6 +2128,9 @@ async function account() {
         <div class="row numbers"><label>${say("几天内有效", "Days")}</label><input name="days" type="number" min="1" max="30" value="7">
           <label>${say("最多发多少 GB，可不填", "Limit in GB (optional)")}</label><input name="gb" type="number" min="0.1" step="0.1"></div>
         <div class="row"><button>${say("生成上传码", "Make an upload code")}</button></div><div id="agentcode"></div></form>` : ""}
+    <h2>${say("分辨人脸", "Telling faces apart")}</h2><p class="quiet">${say("一趟旅行要里面每个人都同意，才会分辨人脸。在这里同意，就是为你在的每一趟旅行同意，你还可以在任何一趟里收回。",
+      "A trip tells faces apart only once everyone in it agreed. Agreeing here counts for every trip you are in, and you can still take it back in any of them.")}</p>
+    <div class="row"><button class="light" id="always">${always()}</button></div>
     <h2>${say("删除账号", "Delete account")}</h2><p class="quiet">${say("你建的旅行会整个删掉，你发到别人旅行里的原片都会撤回，你也会离开每一趟旅行。删掉以后找不回来。",
       "The trips you started are deleted in full, the originals you sent to other trips are withdrawn, and you leave every trip. This cannot be undone.")}</p>
     <div class="row"><button id="forsake" class="light danger">${say("删除我的账号", "Delete my account")}</button></div>`;
@@ -2135,6 +2163,14 @@ async function account() {
       $("agentcode").innerHTML = shown(made.code, say(`把这个码和服务的地址 ${esc(location.origin)} 一起交给 AI 助手。它要在 ${clock(made.until)} 以前用上这个码，之后 ${days} 天里能往“${esc(titles[f.get("trip")])}”发原片。`,
         `Give the AI assistant this code with the service's address, ${esc(location.origin)}. It must use the code before ${clock(made.until)}, and can then send originals to “${esc(titles[f.get("trip")])}” for ${many(days, "day")}.`));
     } catch (err) { $("agentcode").textContent = say("没生成：", "Not made: ") + why(err); }
+  };
+  $("always").onclick = async e => {
+    e.target.disabled = true;
+    try {
+      me.faces = (await post("me/faces", {always: !me.faces})).faces;
+      e.target.textContent = always();
+    } catch (err) { alert(say("没成：", "That did not work: ") + why(err)); }
+    e.target.disabled = false;
   };
   $("forsake").onclick = async () => {
     const typed = prompt(say(`删除以后找不回来。确定要删，就输入你的名字“${me.name}”。`, `This cannot be undone. To delete your account, type your name, “${me.name}”.`));
