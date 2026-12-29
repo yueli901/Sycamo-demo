@@ -6,7 +6,7 @@
   const root = new URL(document.documentElement.dataset.root, location.href);
   const english = () => document.documentElement.lang === "en";
   const device = () => (english() ? "Demo" : "演示");
-  const away = () => (english() ? "The demo has no service behind it, so this step needs a Sycamo service of your own." : "演示版没有连服务，这一步要在你自己的服务上做");
+  const away = () => (english() ? "This action needs a connection to Sycamo and isn’t available in the demo." : "这项操作需要连接梧桐记服务，演示版暂不支持");
   const jobs = {build: "day", reel: "reel", prepare: "prepare", make: "make"};
   const CHOSEN = ["cover", "look", "order", "drop", "exclude"];
   if (!location.hash) history.replaceState(null, "", "#/day/example/2025-12-05");
