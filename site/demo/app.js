@@ -183,6 +183,392 @@ const digitsOf = s => String(s ?? "").normalize("NFKC").replace(/[\s\u2010-\u201
   };
 })();
 
+// The canvas is made here rather than in the markup, since the service's page and the website's demo each have
+// markup of their own.
+const D = 480, EASE = "cubic-bezier(.22,.8,.24,1)";
+const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const byId = id => document.getElementById(id);
+const topbar = document.querySelector("header");
+const crumb = Object.assign(document.createElement("nav"), {id: "crumb", className: "crumb"});
+crumb.setAttribute("aria-label", say("返回上一级", "Up one level"));
+topbar.querySelector(".brand").after(crumb);
+const [TIMELY, PLACED] = say(["时间", "地点"], ["Time", "Place"]);
+const lenses = Object.assign(document.createElement("div"), {id: "lenses", className: "lenses", hidden: true});
+lenses.setAttribute("role", "group");
+lenses.setAttribute("aria-label", say("按时间或地点查看", "See by time or by place"));
+lenses.innerHTML = `<button type="button" data-lens="time">${TIMELY}</button><button type="button" data-lens="place">${PLACED}</button>`;
+topbar.querySelector(".end").before(lenses);
+const journal = Object.assign(document.createElement("div"), {id: "journal"});
+view.before(journal);
+journal.innerHTML = `<div id="grip"><button type="button" class="handle" aria-label="${say("切换时间与地点", "Switch between Time and Place")}"></button><p id="fit"></p></div>`;
+journal.append(view);
+const ADD = say("添加", "Add"), MAKE = say("制作", "Make"), CLOSE = say("关闭", "Close"), UNDERWAY = say("进行中", "Under way");
+const dock = Object.assign(document.createElement("div"), {id: "dock", className: "dock", hidden: true});
+dock.innerHTML = `<button type="button" id="dockway"><span class="pie"></span><span class="count"></span></button><span class="sep"></span><button type="button" id="dockadd" class="plus" aria-label="${ADD}"><span aria-hidden="true">+</span></button><span class="sep"></span><button type="button" id="dockmake">${MAKE}</button>`;
+const atlas = Object.assign(document.createElement("section"), {id: "atlas"});
+atlas.setAttribute("aria-label", say("地图", "Map"));
+atlas.innerHTML = `<svg aria-hidden="true"><g class="world"><path class="land"/><path class="lake"/><path class="river"/><path class="river minor"/><path class="coast"/></g><path class="order"/><path class="walk"/></svg><div class="pins"></div><div class="far"></div><div class="scale" hidden><i></i><span></span></div>`;
+journal.after(dock, atlas);
+new ResizeObserver(() => document.documentElement.style.setProperty("--bar", topbar.offsetHeight + "px")).observe(topbar);
+
+let lens = sessionStorage.getItem("lens") === "place" ? "place" : "time";
+function lensed() {
+  document.documentElement.dataset.lens = lens;
+  for (const b of lenses.children) b.setAttribute("aria-pressed", String(b.dataset.lens === lens));
+}
+lensed();
+function flip(next) {
+  if (next === lens) return;
+  const before = journal.getBoundingClientRect();
+  lens = next;
+  sessionStorage.setItem("lens", lens);
+  lensed();
+  if (!document.body.hasAttribute("data-mapped")) return;
+  const after = journal.getBoundingClientRect();
+  if (still()) journal.animate([{opacity: 0}, {opacity: 1}], {duration: 200});
+  else journal.animate([{transform: `translate(${before.left - after.left}px, ${before.top - after.top}px)`}, {transform: "none"}], {duration: D, easing: EASE});
+  refit();
+}
+lenses.onclick = e => { const b = e.target.closest("[data-lens]"); if (b) flip(b.dataset.lens); };
+const handle = journal.querySelector(".handle");
+handle.onclick = () => { if (handle.dragged) handle.dragged = false; else flip(lens === "place" ? "time" : "place"); };
+handle.onpointerdown = e => {
+  const from = e.clientY;
+  handle.setPointerCapture(e.pointerId);
+  handle.onpointerup = u => {
+    handle.onpointerup = null;
+    if (Math.abs(u.clientY - from) < 30) return;
+    handle.dragged = true;
+    flip(u.clientY > from ? "place" : "time");
+  };
+};
+
+// A place the service holds back, as one near where someone stays, never comes, and a stop a day lists as hidden is
+// never drawn, even when the record still gives its centre.
+const Q = 262144, EDGE = 85.0511287798;
+const unit = ([lat, lon]) => {
+  const f = Math.max(-EDGE, Math.min(EDGE, lat)) * Math.PI / 180;
+  return [(lon + 180) / 360 * Q, (1 - Math.log(Math.tan(Math.PI / 4 + f / 2)) / Math.PI) / 2 * Q];
+};
+const latOf = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / Q))) * 180 / Math.PI;
+const perUnit = y => 40075016.686 * Math.cos(latOf(y) * Math.PI / 180) / Q;
+const apart = ([a, b], [c, d]) => {
+  const r = Math.PI / 180, h = Math.sin((c - a) * r / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin((d - b) * r / 2) ** 2;
+  return 12742000 * Math.asin(Math.min(1, Math.sqrt(h)));
+};
+const placeable = c => Array.isArray(c) && c.length === 2 && c.every(Number.isFinite);
+const kms = m => (m < 10000 ? (m / 1000).toFixed(1).replace(/\.0$/, "") : Math.round(m / 1000).toLocaleString(EN ? LOCALE : "zh-CN"));
+const spanned = m => (m < 1000 ? say(`${Math.max(10, Math.round(m / 10) * 10)} 米`, `${Math.max(10, Math.round(m / 10) * 10)} m`) : say(`${kms(m)} 公里`, `${kms(m)} km`));
+const widest = places => places.reduce((most, a) => Math.max(most, ...places.map(b => apart(a, b))), 0);
+const svg = atlas.querySelector("svg"), worldG = svg.querySelector(".world"), pinsBox = atlas.querySelector(".pins"), farBox = atlas.querySelector(".far");
+const ruler = atlas.querySelector(".scale");
+// The coastline: the land's outline but for the edges the projection cut it along, at the antimeridian and the foot of
+// the world.
+const shore = rings => rings.map(r => {
+  let x = r[0], y = r[1], d = "", on = false;
+  for (let k = 2; k + 1 < r.length; k += 2) {
+    const nx = x + r[k], ny = y + r[k + 1];
+    if ((x === nx && (x <= 1 || x >= Q - 1)) || (y === ny && y >= Q - 1)) on = false;
+    else { d += on ? ` ${r[k]} ${r[k + 1]}` : `M${x} ${y}l${r[k]} ${r[k + 1]}`; on = true; }
+    x = nx; y = ny;
+  }
+  return d;
+}).join("");
+let world = null, cam = null, gliding = 0, shown = null;
+function readWorld() {
+  world ||= Promise.all(["land", "lakes", "rivers"].map(f => fetch(new URL(`atlas/${f}.json`, document.baseURI))
+    .then(r => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))))
+    .then(([land, lakes, rivers]) => {
+      const rings = list => list.filter(r => r.length >= 6).map(r => `M${r[0]} ${r[1]}l${r.slice(2).join(" ")}z`).join("");
+      const lines = list => list.filter(r => r.length >= 5).map(r => `M${r[1]} ${r[2]}l${r.slice(3).join(" ")}`).join("");
+      const [ground, water, major, minor, coast] = worldG.children;
+      ground.setAttribute("d", rings(land.rings));
+      water.setAttribute("d", rings(lakes.rings));
+      major.setAttribute("d", lines(rivers.lines.filter(r => r[0] <= 5)));
+      minor.setAttribute("d", lines(rivers.lines.filter(r => r[0] > 5)));
+      coast.setAttribute("d", shore(land.rings));
+    }, err => { world = null; throw err; });
+  return world;
+}
+function room() {
+  const w = atlas.clientWidth || innerWidth, h = atlas.clientHeight || innerHeight, side = Math.min(80, w * .14);
+  const over = innerWidth < 1024 && lens === "place" ? journal.offsetHeight : 0, top = topbar.offsetHeight + 84;
+  return {left: side, right: Math.max(side + 80, w - side - Math.min(70, w * .12)), top, bottom: Math.max(top + 80, h - Math.max(over + 40, 112))};
+}
+function aim(units, least) {
+  const a = room(), xs = units.map(u => u[0]), ys = units.map(u => u[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  const span = least / perUnit(cy), s = Math.min((a.right - a.left) / Math.max(x1 - x0, span), (a.bottom - a.top) / Math.max(y1 - y0, span));
+  return {s, x: (a.left + a.right) / 2 - cx * s, y: (a.top + a.bottom) / 2 - cy * s};
+}
+const eased = p => {
+  let t = p;
+  for (let k = 0; k < 8; k++) {
+    const x = 3 * .22 * t * (1 - t) ** 2 + 3 * .24 * t * t * (1 - t) + t ** 3 - p, slope = 3 * .22 * (1 - t) ** 2 + 6 * .02 * t * (1 - t) + 3 * .76 * t * t;
+    if (Math.abs(x) < 1e-5 || slope < 1e-6) break;
+    t = Math.min(1, Math.max(0, t - x / slope));
+  }
+  return 3 * .8 * t * (1 - t) ** 2 + 3 * t * t * (1 - t) + t ** 3;
+};
+// The scale moves on a log scale, so a zoom from the world down to a street keeps an even pace.
+function glide(to, now) {
+  cancelAnimationFrame(gliding);
+  if (now || !cam || still()) { cam = to; draw(); return; }
+  const from = cam, a = room(), c = [(a.left + a.right) / 2, (a.top + a.bottom) / 2], at = k => [(c[0] - k.x) / k.s, (c[1] - k.y) / k.s];
+  const f = at(from), g = at(to), begun = performance.now();
+  const step = time => {
+    const p = Math.min(1, (time - begun) / D), e = eased(p), s = from.s * (to.s / from.s) ** e;
+    const w = Math.abs(to.s - from.s) < 1e-9 ? e : (1 - from.s / s) / (1 - from.s / to.s), u = [f[0] + (g[0] - f[0]) * w, f[1] + (g[1] - f[1]) * w];
+    cam = p < 1 ? {s, x: c[0] - u[0] * s, y: c[1] - u[1] * s} : to;
+    draw();
+    if (p < 1) gliding = requestAnimationFrame(step);
+  };
+  gliding = requestAnimationFrame(step);
+}
+const curve = pts => pts.slice(0, -1).reduce((d, b, i) => {
+  const a = pts[i - 1] || b, c = pts[i + 1], e = pts[i + 2] || c, n = v => v.toFixed(1);
+  return d + `C${n(b[0] + (c[0] - a[0]) / 6)} ${n(b[1] + (c[1] - a[1]) / 6)} ${n(c[0] - (e[0] - b[0]) / 6)} ${n(c[1] - (e[1] - b[1]) / 6)} ${n(c[0])} ${n(c[1])}`;
+}, `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`);
+const NICE = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000];
+function draw() {
+  if (!cam || !shown) return;
+  const {s, x, y} = cam, at = u => [u[0] * s + x, u[1] * s + y], a = room();
+  worldG.setAttribute("transform", `matrix(${s} 0 0 ${s} ${x} ${y})`);
+  worldG.children[2].setAttribute("visibility", s * Q > 6000 ? "visible" : "hidden");
+  worldG.children[3].setAttribute("visibility", s * Q > 60000 ? "visible" : "hidden");
+  // An earlier pin matters more, the latest trip or the first day, so a later name that would cover it shows only
+  // when pointed at.
+  const W = atlas.clientWidth, taken = [], meets = (r, o) => r[0] < o[2] && o[0] < r[2] && r[1] < o[3] && o[1] < r[3];
+  for (const p of shown.pins) {
+    const [px, py] = at(p.u), qx = px + (p.dx || 0), qy = py + (p.dy || 0);
+    p.el.style.transform = `translate(${qx.toFixed(1)}px, ${qy.toFixed(1)}px)`;
+    p.q = [qx, qy];
+    p.box = p.src ? [qx - 27, qy - 66, qx + 27, qy - 12] : [qx - 5, qy - 5, qx + 5, qy + 5];
+  }
+  shown.pins.forEach((p, i) => {
+    if (p.kind === "moment") return;
+    const [qx, qy] = p.q, w = p.lw, h = p.lh, before = shown.pins.slice(0, i);
+    const right = [qx + 34, qy - 54, qx + 34 + w, qy - 54 + h], left = [qx - 34 - w, qy - 54, qx - 34, qy - 54 + h];
+    const free = r => r[0] >= 4 && r[2] <= W - 4 && !taken.some(o => meets(r, o)) && !before.some(o => meets(r, o.box));
+    const side = free(right) ? right : free(left) ? left : null;
+    p.el.classList.toggle("left", side === left);
+    p.el.classList.toggle("mute", !side);
+    if (side) taken.push(side);
+  });
+  const line = (shown.line || []).map(at);
+  svg.querySelector(".order").setAttribute("d", shown.kind === "trip" && line.length > 1 ? curve(line) : "");
+  svg.querySelector(".walk").setAttribute("d", shown.kind === "day" && line.length > 1 ? curve(line) : "");
+  ruler.hidden = shown.kind !== "day";
+  if (!ruler.hidden) {
+    const across = perUnit(((a.top + a.bottom) / 2 - y) / s) / s, length = NICE.find(n => n / across >= 56) || NICE.at(-1);
+    ruler.firstChild.style.width = Math.round(length / across) + "px";
+    ruler.lastChild.textContent = spanned(length);
+    ruler.style.transform = `translate(${Math.round(a.left)}px, ${Math.round(a.bottom + 14)}px)`;
+  }
+  const c = [(a.left + a.right) / 2, (a.top + a.bottom) / 2], waiting = [];
+  for (const f of shown.far || []) {
+    const [px, py] = at(f.u), dx = px - c[0], dy = py - c[1], w = f.el.offsetWidth, h = f.el.offsetHeight;
+    const l = 8 + w / 2, r = Math.max(l, W - 8 - w / 2), t = topbar.offsetHeight + 8 + h / 2, b = Math.max(t, a.bottom + 40 - h / 2);
+    const k = Math.min(dx > 0 ? (r - c[0]) / dx : dx < 0 ? (l - c[0]) / dx : Infinity, dy > 0 ? (b - c[1]) / dy : dy < 0 ? (t - c[1]) / dy : Infinity);
+    const box = [Math.max(l, Math.min(r, c[0] + dx * k)) - w / 2, Math.max(t, Math.min(b, c[1] + dy * k)) - h / 2];
+    for (const o of waiting.sort((m, n) => m[1] - n[1])) if (box[0] < o[0] + o[2] + 6 && o[0] < box[0] + w + 6 && box[1] < o[1] + o[3] + 6 && o[1] < box[1] + h + 6) box[1] = o[1] + o[3] + 6;
+    waiting.push([box[0], box[1], w, h]);
+    f.el.style.transform = `translate(${Math.round(box[0])}px, ${Math.round(box[1])}px)`;
+  }
+}
+function chart(spec, again) {
+  shown = spec;
+  pinsBox.innerHTML = spec.pins.map(p => `<a class="pin${p.kind ? " " + p.kind : ""}" href="${p.href}" aria-label="${esc(p.name)}">${p.src
+    ? `<img class="thumb" src="${esc(p.src)}" alt="" data-fly="${esc(p.key)}" decoding="async">` : ""}<span class="stem"></span>${p.count > 1 ? `<span class="n">${p.count}</span>` : ""}<span class="lab">${esc(p.label)}${p.small
+    ? `<small>${esc(p.small)}</small>` : ""}</span></a>`).join("");
+  spec.pins.forEach((p, i) => {
+    p.el = pinsBox.children[i];
+    p.el.style.setProperty("--z", spec.pins.length - i);
+    const lab = p.el.querySelector(".lab");
+    [p.lw, p.lh] = [lab.offsetWidth, lab.offsetHeight];
+  });
+  farBox.innerHTML = (spec.far || []).map((f, i) => `<button type="button" class="chip" data-far="${i}">${f.src ? `<img src="${esc(f.src)}" alt="">` : ""}<span>${esc(f.name)}<small>${esc(say(`相距 ${spanned(f.gap)}`,
+    `${spanned(f.gap)} away`))}</small></span></button>`).join("");
+  (spec.far || []).forEach((f, i) => { f.el = farBox.children[i]; });
+  byId("fit").textContent = spec.note;
+  readWorld().catch(() => {});
+  glide(aim(spec.pins.map(p => p.u), spec.least), again);
+  if (!again && !still()) {
+    spec.pins.forEach((p, i) => [...p.el.children].forEach(part => part.animate([{scale: ".4", opacity: 0}, {scale: "1", opacity: 1}],
+      {duration: D * .8, delay: 120 + i * 38, easing: EASE, fill: "backwards"})));
+  }
+}
+farBox.onclick = e => { const chip = e.target.closest("[data-far]"); if (chip && shown && shown.onfar) shown.onfar(shown.far[+chip.dataset.far]); };
+const refit = () => { if (shown && document.body.hasAttribute("data-mapped")) glide(aim(shown.pins.map(p => p.u), shown.least)); };
+addEventListener("resize", () => { if (shown && document.body.hasAttribute("data-mapped")) glide(aim(shown.pins.map(p => p.u), shown.least), true); });
+
+let level = {level: ""};
+const UP_TRIPS = say("‹ 旅行", "‹ Trips");
+const arrivals = (a, n) => say(`已收到 ${a} / ${n} 个原片`, `${a} of ${n} originals arrived`);
+function docked([a, n]) {
+  const way = byId("dockway");
+  way.querySelector(".pie").style.setProperty("--share", n ? (a / n).toFixed(4) : "0");
+  way.querySelector(".count").textContent = a < n ? `${a}/${n}` : String(n);
+  way.setAttribute("aria-label", arrivals(a, n));
+}
+function canvas(at) {
+  level = at;
+  document.body.dataset.level = at.level;
+  crumb.innerHTML = at.up ? `<a href="${at.up[0]}"><span>${at.up[1]}</span></a>` : "";
+  dock.hidden = !at.arrived;
+  if (at.arrived) {
+    docked(at.arrived);
+    byId("dockadd").hidden = !at.add;
+    byId("dockmake").hidden = !at.make;
+  }
+  const mapped = Boolean(at.map && at.map.pins.length);
+  document.body.toggleAttribute("data-mapped", mapped);
+  lenses.hidden = !mapped;
+  if (mapped) chart(at.map, at.again);
+  else { shown = null; byId("fit").textContent = ""; }
+}
+// + at a day opens the trip's Add sheet and Make at a moment the day's, once the level that holds it is drawn.
+let wanted = null;
+dock.onclick = e => {
+  const b = e.target.closest("button"), box = b && byId({dockway: "waysheet", dockadd: "addsheet", dockmake: "makesheet"}[b.id]);
+  if (box) return rise(box, b);
+  const there = b && {dockadd: level.adds, dockmake: level.makes}[b.id];
+  if (there) { wanted = {dockadd: "addsheet", dockmake: "makesheet"}[b.id]; location.hash = there; }
+};
+// The policy refuses style attributes, so a pie's share goes in through its custom property once it is drawn.
+const shares = box => box.querySelectorAll(".pie[data-share]").forEach(p => p.style.setProperty("--share", p.dataset.share));
+
+// A sheet sends "sheet" as it opens and closes, which is when the people and the settings in it are read again.
+const sheet = (id, title, body) => `<dialog class="sheet" id="${id}" aria-labelledby="${id}-title"><div class="top"><button type="button" class="shut" data-shut aria-label="${CLOSE}">✕</button>
+  <h2 id="${id}-title">${title}</h2></div>${body}</dialog>`;
+function rise(box, from, again = false) {
+  if (!box || box.open) return;
+  box.from = from || document.activeElement;
+  box.classList.toggle("again", again);
+  box.showModal();
+  box.dispatchEvent(new Event("sheet"));
+}
+function sink(box) {
+  if (!box || !box.open || box.sinking) return;
+  box.sinking = true;
+  const gone = () => { box.sinking = false; if (box.open) box.close(); };
+  const moved = still() ? box.animate([{opacity: 1}, {opacity: 0}], {duration: 200})
+    : box.animate([{transform: "none"}, {transform: "translateY(100%)"}], {duration: 300, easing: "cubic-bezier(.4,0,.8,.4)"});
+  moved.onfinish = gone;
+}
+document.addEventListener("click", e => {
+  const shut = e.target.closest("[data-shut]"), opens = e.target.closest("[data-sheet]"), scope = e.target.closest("[data-scope]");
+  if (shut) return sink(shut.closest("dialog"));
+  if (opens) return rise(byId(opens.dataset.sheet), opens);
+  if (scope) {
+    const box = scope.closest("dialog");
+    for (const b of box.querySelectorAll("[data-scope]")) b.setAttribute("aria-pressed", String(b === scope));
+    for (const pane of box.querySelectorAll("[data-scoped]")) pane.hidden = pane.dataset.scoped !== scope.dataset.scope;
+    return;
+  }
+  if (e.target.matches("dialog.sheet[open]:not(#swapper)")) {
+    const r = e.target.getBoundingClientRect();
+    if (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right) sink(e.target);
+  }
+});
+document.addEventListener("cancel", e => { if (e.target.matches("dialog.sheet:not(#swapper)")) { e.preventDefault(); sink(e.target); } }, true);
+document.addEventListener("close", e => {
+  const box = e.target;
+  if (!box.matches || !box.matches("dialog.sheet")) return;
+  box.classList.remove("again");
+  box.dispatchEvent(new Event("sheet"));
+  if (box.from && box.from.isConnected && box.from !== document.body) box.from.focus({preventScroll: true});
+  if (box.id === "settingssheet" && location.hash === "#/me") { history.replaceState(null, "", "#/"); opened = "#/"; }
+}, true);
+// The mark links to the trips for pages without a canvas, and opens the settings where a level has them.
+topbar.querySelector(".brand").addEventListener("click", e => {
+  const box = byId("settingssheet");
+  if (box) { e.preventDefault(); rise(box, e.currentTarget); }
+});
+byId("who").addEventListener("click", e => {
+  const box = byId("settingssheet"), link = e.target.closest("a");
+  if (box && link) { e.preventDefault(); rise(box, link); }
+});
+addEventListener("keydown", e => {
+  if (e.defaultPrevented || document.querySelector("dialog[open]")) return;
+  const field = e.target.closest && e.target.closest("input, select, textarea");
+  if (e.key === "Escape") {
+    if (field) return field.blur();
+    const up = crumb.querySelector("a");
+    if (up) { e.preventDefault(); up.click(); }
+    return;
+  }
+  if (!field && document.body.dataset.level === "photo" && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+    const next = view.querySelector(`[data-step="${e.key === "ArrowLeft" ? "prev" : "next"}"]`);
+    if (next) { e.preventDefault(); next.click(); }
+  }
+});
+
+// The hash change that opens a level does not say what was tapped, so the click before it is kept.
+let tapped = null;
+document.addEventListener("click", e => { tapped = e.target.closest("a, button"); }, true);
+function takeoff() {
+  const from = tapped;
+  tapped = null;
+  for (const old of document.querySelectorAll(".flight")) old.remove();
+  if (still()) return null;
+  const down = from && from.isConnected && !crumb.contains(from) ? (from.matches("img[data-fly]") ? from : from.querySelector("img[data-fly]")) : null;
+  const img = down || [...view.querySelectorAll("img[data-head]")].find(i => i.getClientRects().length);
+  if (!img || !img.complete || !img.naturalWidth) return null;
+  const r = img.getBoundingClientRect();
+  if (r.width < 8 || r.bottom < 0 || r.top > innerHeight) return null;
+  const ghost = Object.assign(document.createElement("img"), {className: "flight", src: img.currentSrc || img.src, alt: ""});
+  Object.assign(ghost.style, {width: r.width + "px", height: r.height + "px", transform: `translate(${r.left}px, ${r.top}px)`, borderRadius: getComputedStyle(img).borderRadius});
+  document.body.append(ghost);
+  return {ghost, r, key: img.dataset.fly, down: Boolean(down)};
+}
+function land(f) {
+  if (!f) return;
+  f.done = true;
+  const seen = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
+  const to = f.down ? [...view.querySelectorAll("[data-head]")].find(seen) : [...document.querySelectorAll("img[data-fly]")].find(i => i.dataset.fly === f.key && seen(i));
+  if (!to) { f.ghost.animate([{opacity: 1}, {opacity: 0}], {duration: 200}).onfinish = () => f.ghost.remove(); return; }
+  const r = to.getBoundingClientRect();
+  to.style.visibility = "hidden";
+  f.ghost.animate([{width: f.r.width + "px", height: f.r.height + "px", transform: `translate(${f.r.left}px, ${f.r.top}px)`},
+    {width: r.width + "px", height: r.height + "px", transform: `translate(${r.left}px, ${r.top}px)`, borderRadius: getComputedStyle(to).borderRadius}],
+  {duration: D, easing: EASE, fill: "forwards"}).onfinish = () => { to.style.visibility = ""; f.ghost.remove(); };
+}
+function unfold() {
+  if (still()) { view.animate([{opacity: 0}, {opacity: 1}], {duration: 200}); return; }
+  const units = [...view.querySelectorAll(".lede, .card, .stack, .item, .viewer, .studio, .start, .ways")].filter(u => u.getClientRects().length && !u.closest("dialog")).slice(0, 14);
+  units.forEach((u, i) => u.animate(u.matches(".card, .stack, .item")
+    ? [{opacity: 0, transform: "perspective(800px) rotateX(-62deg)", transformOrigin: "50% 0"}, {opacity: 1, transform: "none", transformOrigin: "50% 0"}]
+    : [{opacity: 0, transform: "translateY(10px)"}, {opacity: 1, transform: "none"}], {duration: D * .8, delay: 90 + i * 38, easing: EASE, fill: "backwards"}));
+}
+
+const NOTICED = say("隐私说明", "Privacy notice");
+function settings(extra = "") {
+  return sheet("settingssheet", say("设置与隐私", "Settings and privacy"), `<div class="promise">
+      <p><b>${say("不用外部 AI", "No outside AI")}</b> ${say("照片和文字都不发给 AI 公司，也不交给大语言模型，所有处理都在运行梧桐记的服务器上完成。",
+        "No photograph or word goes to an AI company or a large language model. The work is done on the server that runs Sycamo.")}</p>
+      <p><b>${say("不卖，不外传", "Not sold or passed on")}</b> ${say("你发来的东西不卖、不交给别人用，也不拿去训练 AI 模型。", "Nothing you send is sold or given to anyone else to use, and none of it trains an AI model.")}</p></div>
+    ${accounts() ? `<div id="account"></div>` : ""}${extra}
+    <div class="row"><button type="button" class="light small" data-sheet="privacysheet">${NOTICED}</button></div>`)
+    + sheet("privacysheet", NOTICED, `<p class="quiet" id="privacy"></p>`);
+}
+function settle() {
+  const box = byId("settingssheet"), told = byId("privacysheet");
+  if (box && accounts()) {
+    const mine = () => account(byId("account")).catch(err => {
+      if (err.message !== SIGNED_OUT && byId("account")) failure(byId("account"), say(`无法加载账号。${cause(err)}。`, `Couldn’t load your account. ${cause(err)}`), err, mine);
+    });
+    box.addEventListener("sheet", () => { if (box.open) mine(); });
+  }
+  if (told) {
+    const read = () => service().then(s => {
+      notice(s);
+      if (!byId("privacy").innerHTML) byId("privacy").textContent = say("这个服务没有提供隐私说明的链接。", "This service gives no link to a privacy notice.");
+    }, err => unnoticed(err, read));
+    told.addEventListener("sheet", () => { if (told.open) read(); });
+  }
+}
+
 const SIGNED_OUT = say("需要登录", "Sign-in needed");
 // A call that got no answer says that the connection dropped, as an original sent does.
 async function api(path, options = {}) {
@@ -221,6 +607,7 @@ async function signIn(said = "") {
   me = null;
   document.getElementById("who").textContent = "";
   const s = await service().catch(failed => ({failed}));
+  canvas({level: "gate"});
   view.innerHTML = `<img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${say("登录", "Sign in")}</h1><p class="quiet">${s.accounts === false
       ? say("如果你自己搭建了服务，请在服务器上运行 <code>sycamo serve 目录 --add-device 名字</code>，然后在这里输入生成的设备令牌。这台设备会保持登录。",
         "If you host Sycamo yourself, run <code>sycamo serve FOLDER --add-device NAME</code> on your server and enter the device token here. You’ll stay signed in on this device.")
@@ -289,6 +676,7 @@ async function join(code = "") {
   // Whether someone is signed in cannot be told when no answer came, or the service failed, which the page says, with
   // a way to try again, rather than take them for someone new.
   if (r instanceof Error || r.status >= 500) {
+    canvas({level: "gate"});
     view.innerHTML = `<div class="start"><img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${title}</h1>
       <p class="quiet" id="unjoined"></p></div>`;
     const err = r instanceof Error ? r : Object.assign(new Error((await r.json().catch(() => ({}))).error || String(r.status)), {status: r.status});
@@ -298,6 +686,7 @@ async function join(code = "") {
   if (who && who.request) { history.replaceState(null, "", "#/wait/" + who.request); return route(); }
   me = known ? who : null;
   document.getElementById("who").textContent = known ? who.name : "";
+  canvas({level: "gate"});
   view.innerHTML = `<div class="start"><img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${title}</h1>
       <p class="quiet">${known ? say(`你将以 ${esc(who.name)} 的身份申请加入。发起人同意后，你就可以查看这趟旅行。`, `Request to join as ${esc(who.name)}. You’ll have access once the trip owner approves.`)
         : say("输入名字，申请加入旅行。发起人同意后，这趟旅行的成员就能看到这个名字。你会在这个浏览器中保持登录。",
@@ -321,6 +710,7 @@ function pending(id) {
   const here = location.hash, round = paging, path = "requests/" + encodeURIComponent(id), current = () => round === paging && location.hash === here;
   // Asking again starts from the trips of someone signed in, and for someone new from the join page.
   const again = accounts() ? "#/" : "#/join";
+  canvas({level: "gate"});
   view.innerHTML = `<div class="start"><img class="mark" src="mark.svg" alt="" width="84" height="48"><h1 id="state">${DECIDED.waiting}</h1>
     <p class="quiet" id="told"></p><p id="then"></p></div>`;
   const $ = key => document.getElementById(key);
@@ -488,46 +878,75 @@ async function watch(job, then) {
   }
 }
 
-// The picture that stands for a day: the cover chosen for its share, else its first poster, as a small copy when it has them.
-function face(trip, date, made) {
+// The picture that stands for a day: the cover chosen for its share, else its first poster, as a small copy when it has them
+// and the picture is not drawn large.
+function face(trip, date, made, large = false) {
   const file = made.chosen || made.posters[0] || made.carousel[0];
   if (!file) return "";
-  return `${ROOT}trips/${encodeURIComponent(trip)}/days/${date}/${made.previews ? "small/" : ""}${file}?v=${encodeURIComponent(made.made)}`;
+  return `${ROOT}trips/${encodeURIComponent(trip)}/days/${date}/${made.previews && !large ? "small/" : ""}${file}?v=${encodeURIComponent(made.made)}`;
 }
 
 async function trips() {
   const list = await api("trips");
   // The picture that stands for each trip, none while it has none, or why the trip could not be read for it.
-  const faces = await Promise.all(list.map(async t => {
-    if (!t.prepared) return "";
-    const found = await api("trips/" + encodeURIComponent(t.trip)).catch(err => err);
-    if (found instanceof Error) return found;
-    const date = !found.withheld && Object.keys(found.days).at(-1);
-    return date ? face(t.trip, date, found.days[date]) : "";
-  }));
+  const found = await Promise.all(list.map(t => (t.prepared ? api("trips/" + encodeURIComponent(t.trip)).catch(err => err) : null)));
+  const pick = (f, i, large) => {
+    if (!f) return "";
+    if (f instanceof Error) return f;
+    const date = !f.withheld && Object.keys(f.days).at(-1);
+    return date ? face(list[i].trip, date, f.days[date], large) : "";
+  };
+  // The first card spans the page, wider than a small copy is.
+  const faces = found.map((f, i) => pick(f, i, false)), wides = found.map((f, i) => pick(f, i, true));
   const unknown = faces.filter(f => f instanceof Error);
   if (unknown.some(err => err.message === SIGNED_OUT)) return;
   // With accounts the service names each trip, and a person starts as many as the invite they came in by allows.
   const starts = !accounts() || list.filter(t => t.role === "owner").length < me.trips;
+  const began = list.map((t, i) => (found[i] && !(found[i] instanceof Error) && found[i].dates[0]) || (t.created || "").slice(0, 10));
+  const order = list.map((t, i) => i).sort((a, b) => began[b].localeCompare(began[a]));
+  let year = "";
+  const JOIN = say("加入旅行", "Join a trip");
   view.innerHTML = `<h1>${say("旅行", "Trips")}</h1><p class="quiet">${say("梧桐记会把每天的照片做成封面、组图和视频，选一组即可分享。", "Sycamo turns each day’s photos into covers, a carousel and a movie. Choose one to share.")}</p>
+    ${accounts() ? `<div class="row"><button type="button" class="small light" data-sheet="joinsheet">${JOIN}</button></div>` : ""}
     <p class="quiet" id="unknown" hidden></p>
-    <div class="cards spaced">${list.map((t, i) => `<a class="card" href="#/trip/${esc(t.trip)}">
+    <div class="cards spaced trips">${order.map((i, k) => {
+      const t = list[i], y = began[i].slice(0, 4), heading = k && y && y !== year ? `<h2 class="year">${y}</h2>` : "";
+      if (k) year = y;
+      return heading + `<a class="card" href="#/trip/${esc(t.trip)}">
       ${faces[i] instanceof Error ? `<div class="picture empty">${say("加载失败", "Couldn’t load")}</div>`
-        : faces[i] ? `<img class="picture" loading="lazy" src="${esc(faces[i])}" alt="">` : `<div class="picture empty">${t.prepared ? say("还没有生成作品", "No highlights yet") : say("尚未整理", "Not sorted yet")}</div>`}
-      <b>${esc(t.title)}</b><span>${esc(t.city)} · ${say(`${t.photos} 张照片`, many(t.photos, "photo"))}${t.role === "viewer" ? say(" · 仅可查看", " · View\u00a0only") : ""}</span></a>`).join("")
+        : faces[i] ? `<img class="picture" loading="lazy" src="${esc(k ? faces[i] : wides[i])}" alt="" data-fly="trip:${esc(t.trip)}">` : `<div class="picture empty">${t.prepared ? say("还没有生成作品", "No highlights yet") : say("尚未整理", "Not sorted yet")}</div>`}
+      <b>${esc(t.title)}</b><span>${esc(t.city)} · ${say(`${t.photos} 张照片`, many(t.photos, "photo"))}${t.role === "viewer" ? say(" · 仅可查看", " · View\u00a0only") : ""}</span></a>`;
+    }).join("")
       || `<div class="none"><img src="mark.svg" alt="" width="66" height="38"><p class="quiet">${starts ? say("还没有旅行。", "No trips yet.")
         : say("加入朋友邀请的旅行后，就能在这里看到。", "Trips you join will appear here.")}</p></div>`}</div>
-    ${starts ? `<details class="fold"><summary>${say("新旅行", "New trip")}</summary><form class="box" id="new">
+    ${sheet("addsheet", say("新旅行", "New trip"), starts ? `<form class="box" id="new">
       ${accounts() ? "" : `<label>${say("旅行短名（用于网址，仅限小写英文字母、数字和连字符）", "Short name for the URL (lowercase letters, digits and hyphens)")}</label><input name="trip" placeholder="lisbon-2026" required pattern="[a-z0-9-]{1,40}">`}
       <label>${say("标题", "Title")}</label><input name="title" required><label>${say("城市", "City")}</label><input name="city" required>
       <label>${say("时区", "Time zone")}</label><input name="zone" value="${esc(Intl.DateTimeFormat().resolvedOptions().timeZone)}">
       <label>${say("旅伴（选填，例如 a=小李, b=小王）", "Travellers (optional, for example a=Sam, b=Alex)")}</label><input name="members">
-      <div class="row"><button>${say("创建旅行", "Create trip")}</button></div><p id="msg" class="quiet"></p></form></details>`
-      : me.trips ? `<p class="quiet">${say(`已达到旅行数量上限（${me.trips} 趟旅行）。`, me.trips === 1 ? "You’ve reached your limit of one trip." : `You’ve reached your limit of ${me.trips} trips.`)}</p>` : ""}
-    ${accounts() ? `<details class="fold"><summary>${say("加入旅行", "Join a trip")}</summary><form class="box" id="joining">
+      <div class="row"><button>${say("创建旅行", "Create trip")}</button></div><p id="msg" class="quiet"></p></form>`
+      : me.trips ? `<p class="quiet">${say(`已达到旅行数量上限（${me.trips} 趟旅行）。`, me.trips === 1 ? "You’ve reached your limit of one trip." : `You’ve reached your limit of ${me.trips} trips.`)}</p>` : "")}
+    ${accounts() ? sheet("joinsheet", JOIN, `<form class="box" id="joining">
       <label>${say("六位加入码（由发起人提供，每分钟更新）", "Six-digit code from the trip owner (changes every minute)")}</label>
       <input name="code" class="digits" inputmode="numeric" maxlength="7" required autocomplete="off" spellcheck="false">
-      <div class="row"><button>${say("申请加入", "Ask to join")}</button></div><p id="joinmsg" class="quiet"></p></form></details>` : ""}`;
+      <div class="row"><button>${say("申请加入", "Ask to join")}</button></div><p id="joinmsg" class="quiet"></p></form>`) : ""}
+    ${sheet("waysheet", UNDERWAY, `<div class="ways">${order.map(i => {
+      const t = list[i], n = t.photos || 0, a = n - (t.previews || 0), doing = found[i] && !(found[i] instanceof Error) ? progress(found[i]) : "";
+      return `<a href="#/trip/${esc(t.trip)}"><span class="pie" data-share="${n ? (a / n).toFixed(4) : 0}" role="img" aria-label="${esc(arrivals(a, n))}"></span>
+        <b>${esc(t.title)}${doing ? `<br><small>${esc(doing)}</small>` : ""}</b><span class="count">${a < n ? `${a}/${n}` : n}</span></a>`;
+    }).join("")}</div>`)}
+    ${settings()}`;
+  shares(view);
+  const pins = order.filter(i => placeable(list[i].centre)).map(i => ({at: list[i].centre, u: unit(list[i].centre), href: `#/trip/${esc(list[i].trip)}`,
+    key: `trip:${list[i].trip}`, src: typeof faces[i] === "string" ? faces[i] : "", name: list[i].title, label: list[i].title, small: began[i].slice(0, 4)}));
+  const around = anchor => {
+    const near = pins.filter(p => apart(p.at, anchor.at) <= 4000e3);
+    return {kind: "trips", pins: near, least: 1500e3, far: pins.filter(p => !near.includes(p)).map(p => ({...p, gap: apart(p.at, anchor.at)})),
+      note: near.length < pins.length ? say("较远的旅行标在地图边缘", "Distant trips are marked at the edge") : say("按所有旅行缩放", "Fitted to every trip"), onfar: f => chart(around(f))};
+  };
+  const count = list.reduce((n, t) => n + (t.photos || 0), 0), come = list.reduce((n, t) => n + (t.photos || 0) - (t.previews || 0), 0);
+  canvas({level: "trips", arrived: [come, count], add: starts || Boolean(me && me.trips), map: pins.length ? around(pins[0]) : null});
+  settle();
   if (accounts()) document.getElementById("joining").onsubmit = e => { e.preventDefault(); joinBy(e.target, document.getElementById("joinmsg")); };
   if (unknown.length) {
     unread(document.getElementById("unknown"), say(`有 ${unknown.length} 趟旅行加载失败。${cause(unknown[0])}。`,
@@ -625,7 +1044,7 @@ function cards(name, t) {
     const made = t.days[d], src = made && !t.withheld ? face(name, d, made) : "", now = doing(t, d);
     const tag = now || (made && stale(made, t) ? (waits(t) ? say("整理后自动更新", "Updates after sorting") : say("需要更新", "Update needed"))
       : made && made.waits ? say("等待原片", "Waiting for originals") : "");
-    return `<a class="card" href="#/day/${esc(name)}/${d}">${src ? `<img class="picture" loading="lazy" src="${esc(src)}" alt="">`
+    return `<a class="card" href="#/day/${esc(name)}/${d}">${src ? `<img class="picture" loading="lazy" src="${esc(src)}" alt="" data-fly="day:${d}">`
         : `<div class="picture empty">${now || (made && t.withheld ? say("重新整理后可查看", "Available after sorting") : waits(t) ? say("整理后自动生成", "Starts after sorting")
           : t.role === "viewer" ? say("尚未生成", "Not ready yet") : say("点此生成当天作品", "Create highlights"))}</div>`}
       <b>${say(`<span class="date">${dotted(d)}</span> ${weekday(d)}`, `<span class="date">${dated(d)}</span>`)}</b><span>${made
@@ -736,6 +1155,55 @@ async function copy(field, button) {
   setTimeout(() => { button.textContent = was; }, 1800);
 }
 
+// A roll of originals, which with accounts the service names by the id of the person whose device sent it. A name
+// in Chinese takes no space before 的, as before 定的.
+const rolled = (d, names) => {
+  if (!accounts() || d[8] !== ".") return d;
+  const who = names[d.slice(0, 8)];
+  return who ? say(`${who}${/[\u3400-\u9fff]$/.test(who) ? "" : " "}的 ${d.slice(9)}`, `${who}’s ${d.slice(9)}`)
+    : say(`已离开成员的 ${d.slice(9)}`, `${d.slice(9)} (former member)`);
+};
+const initial = name => ([...String(name || "").trim()][0] || "?").toUpperCase();
+const spanOf = dates => !dates.length ? "" : `${dates.length > 1 ? `${dated(dates[0])} – ${dated(dates.at(-1))}` : dated(dates[0])} · ${say(`${dates.length} 天`, many(dates.length, "day"))}`;
+function underway(name, t, roll) {
+  const n = t.photos || 0, a = n - (t.previews || 0), doing = progress(t), ready = t.withheld ? [] : t.dates.filter(d => t.days[d]);
+  return `<div class="ways"><div><span class="pie" data-share="${n ? (a / n).toFixed(4) : 0}"></span><b>${esc(arrivals(a, n))}</b></div>
+    ${roll ? Object.entries(t.devices || {}).map(([d, k]) => `<div><b>${esc(roll(d))}</b><span class="count">${k}</span></div>`).join("") : ""}</div>
+    ${doing ? `<p class="progress">${esc(doing)}</p>` : ""}
+    ${ready.length ? `<h2>${say("已生成", "Ready")}</h2><div class="ways">${ready.map(d => {
+      const src = face(name, d, t.days[d]);
+      return `<a href="#/day/${esc(name)}/${d}">${src ? `<img src="${esc(src)}" alt="">` : ""}<b>${esc(dated(d))}</b><small>${esc(t.days[d].title || "")}</small></a>`;
+    }).join("")}</div>` : ""}
+    ${books(name, t) ? `<p>${books(name, t)}</p>` : ""}`;
+}
+const bookRow = (name, t, owns) => `<div class="row">${owns ? `<button id="make" class="light"${t.prepared && !t.withheld ? "" : " disabled"}>${say("制作纪念册", "Create book")}</button>` : ""}<span id="book">${books(name, t)}</span></div>
+      ${owns ? `<p class="quiet" id="unbooked" hidden></p>` : `<p class="quiet">${say("纪念册由发起人制作。", "The trip owner creates the book.")}</p>`}`;
+// The book made, followed until it ends, or why it could not be asked for, said under its button.
+function booker(name) {
+  const booking = document.getElementById("unbooked");
+  const book = async () => {
+    const job = await post(`trips/${name}/make`).catch(err => err);
+    if (!(job instanceof Error)) { booking.hidden = true; return watch(job, () => route()).catch(() => {}); }
+    if (job.message !== SIGNED_OUT && booking.isConnected) {
+      failure(booking, say(`纪念册制作失败。${cause(job)}。`, `Couldn’t create the book. ${cause(job)}`), job, book);
+    }
+  };
+  document.getElementById("make").onclick = book;
+}
+function tripMap(name, t) {
+  if (t.withheld) return null;
+  const days = t.dates.filter(d => t.days[d] && placeable(t.days[d].centre)), groups = [];
+  for (const d of days) {
+    const at = t.days[d].centre, near = groups.find(g => apart(g.at, at) < 3000);
+    if (near) near.days.push(d); else groups.push({at, days: [d]});
+  }
+  const pins = groups.map(g => ({at: g.at, u: unit(g.at), href: `#/day/${esc(name)}/${g.days[0]}`, key: `day:${g.days[0]}`, src: face(name, g.days[0], t.days[g.days[0]]),
+    name: g.days.map(dated).join(", "), label: dated(g.days[0]), small: g.days.length > 1 ? "" : t.days[g.days[0]].title || "", count: g.days.length}));
+  const spread = spanned(widest(groups.map(g => g.at)));
+  return {kind: "trip", pins, line: days.map(d => unit(t.days[d].centre)), least: 30e3,
+    note: pins.length > 1 ? say(`按日期顺序连线，并非实际路线 · 都在 ${spread} 内`, `Lines join the days in order, not the route taken · all within ${spread}`) : say("按这趟旅行缩放", "Fitted to this trip")};
+}
+
 async function trip(name) {
   const t = await api("trips/" + name);
   // Every device of a household owns every trip. With accounts a viewer looks, and only the owner makes the book,
@@ -760,30 +1228,38 @@ async function trip(name) {
         : say(`尚未开启，正在等待${left.join("、")}同意。`, `Face recognition is off. Waiting for consent from ${left.join(", ")}.`)}</p>
       <div class="row"><button class="small light" data-faces="${mine ? "no" : "yes"}">${mine ? say("撤回同意", "Withdraw consent") : say("我同意", "I agree")}</button></div>`;
   };
-  // A roll of originals, which with accounts the service names by the id of the person whose device sent it. A name
-  // in Chinese takes no space before 的, as before 定的.
-  const roll = d => {
-    if (!accounts() || d[8] !== ".") return d;
-    const who = names[d.slice(0, 8)];
-    return who ? say(`${who}${/[\u3400-\u9fff]$/.test(who) ? "" : " "}的 ${d.slice(9)}`, `${who}’s ${d.slice(9)}`)
-      : say(`已离开成员的 ${d.slice(9)}`, `${d.slice(9)} (former member)`);
-  };
+  const roll = d => rolled(d, names);
   const counts = now => `${esc(now.city)} · ${say(`${now.photos} 张照片`, many(now.photos, "photo"))}${Object.keys(now.devices).length
     ? say("（", " (") + Object.entries(now.devices).map(([d, n]) => esc(roll(d)) + " " + n).join(say("，", ", ")) + say("）", ")") : ""}`;
   const deviceName = localStorage.getItem("device:" + name) || "";
-  view.innerHTML = `<nav class="crumbs"><a href="#/">${say("‹ 旅行", "‹ Trips")}</a></nav><h1>${esc(t.title)}</h1>
-    <p class="quiet" id="counts">${counts(t)}</p>
+  const peopleTitle = owns ? say("同行的人与邀请", "People and invitations") : say("同行的人", "People");
+  const last = !t.withheld && Object.keys(t.days).at(-1), cover = last ? face(name, last, t.days[last], true) : "";
+  view.innerHTML = `<div class="lede">${cover ? `<img class="cover" src="${esc(cover)}" alt="" data-head data-fly="trip:${esc(name)}">` : ""}<div class="meta">
+      ${t.dates.length ? `<p class="eyebrow">${esc(spanOf(t.dates))}</p>` : ""}<h1>${esc(t.title)}</h1>
+      <p class="quiet" id="counts">${counts(t)}</p>
+      ${accounts() ? `<button type="button" class="folks" data-sheet="people"><span class="initials" aria-hidden="true">${people.slice(0, 4).map(p => `<i>${esc(initial(p.name))}</i>`).join("")}</span>
+        <span>${peopleTitle}</span><small id="folks">${folks()}</small></button>` : ""}</div></div>
     <div class="notice" id="held"${held(t) ? "" : " hidden"}>${held(t)}</div>
-    ${adds ? `<div class="row"><label class="button" for="files">${say("添加照片", "Add photos")}</label><input id="files" type="file" multiple accept="image/*,video/*,.heic,.heif,.mov,.aae" hidden>
+    ${adds ? `<p class="quiet" id="onlyme" hidden></p>` : ""}
+    <div class="quiet progress" id="progress" hidden></div>
+    <h2>${say("每一天", "Days")}</h2><div id="days">${cards(name, t)}</div>
+    ${adds ? sheet("addsheet", say("添加到这趟旅行", "Add to this trip"), `<div class="row"><label class="button" for="files">${say("添加照片", "Add photos")}</label><input id="files" type="file" multiple accept="image/*,video/*,.heic,.heif,.mov,.aae" hidden>
       <button id="prepare" class="light">${t.prepared ? say("重新整理", "Sort again") : say("整理照片", "Sort photos")}</button>
       ${accounts() ? `<label class="seen">${say("谁可以看", "Visible to")}<select id="audience"><option value="trip">${say("这趟旅行的所有成员", "Everyone in this trip")}</option>
         <option value="author"${others ? "" : " selected"}>${say("仅自己可见", "Only me")}</option></select></label>` : ""}</div>
-    <p class="quiet" id="onlyme" hidden></p>
     <p class="quiet" id="unsorted" hidden></p>
-    <div id="upbox" hidden><div class="bar"><i id="up"></i></div><p id="upmsg" class="quiet"></p></div>` : ""}
-    <div class="quiet progress" id="progress" hidden></div>
-    <h2>${say("每一天", "Days")}</h2><div id="days">${cards(name, t)}</div>
-    ${accounts() ? `<details class="fold" id="people"><summary>${owns ? say("同行的人与邀请", "People and invitations") : say("同行的人", "People")}<small id="folks">${folks()}</small></summary>
+    <div id="upbox" hidden><div class="bar"><i id="up"></i></div><p id="upmsg" class="quiet"></p></div>
+    <label>${say("设备名称（如 camera 或 phone-a，同一台设备请始终使用同一个名称）", "Device name (use the same name each time, such as camera or phone-a)")}</label><input id="device" value="${esc(deviceName)}" placeholder="camera">`) : ""}
+    ${adds || t.book.length ? sheet("makesheet", say("旅行纪念册", "Trip book"), `
+      ${adds ? `<label>${say("封面、组图和纪念册的语言", "Language for covers, carousels and the book")}</label>${owns
+        ? `<select id="printed"><option value="zh"${lang(t) === "zh" ? " selected" : ""}>中文</option><option value="en"${lang(t) === "en" ? " selected" : ""}>English</option></select>
+          <p class="quiet" id="printedmsg"></p>` : `<p class="quiet">${LANG[lang(t)]}</p>`}` : ""}
+      ${bookRow(name, t, owns)}`) : ""}
+    ${sheet("waysheet", UNDERWAY, `<div id="ways">${underway(name, t, roll)}</div>
+      ${adds ? `<details class="fold" id="originals"><summary>${say("原片", "Originals")}<small>${accounts() ? owns ? say("可撤回这里列出的任意原片，也可更改自己上传的原片的可见范围", "Withdraw any original listed here, or change who can see your own")
+      : say("可撤回自己上传的原片，或更改可见范围", "Withdraw your originals or change who can see them") : say("可撤回任意原片", "Withdraw any original")}</small></summary><div id="sent"></div></details>` : ""}
+      ${adds && t.jobs.length ? `<table><tr><th>${say("最近的任务", "Recent tasks")}</th><th>${say("结果", "Result")}</th><th>${say("用时", "Duration")}</th></tr>${t.jobs.map(j => `<tr><td>${esc(j.kind)} ${esc(j.options && j.options.date || "")}</td><td>${esc(j.state)}${j.exit ? " · " + j.exit : ""}</td><td>${j.seconds ? j.seconds + say(" 秒", " s") : ""}</td></tr>`).join("")}</table>` : ""}`)}
+    ${accounts() ? sheet("people", peopleTitle, `
       ${owns ? `<div id="asking">${askingTable(asked)}</div>` : ""}
       <table id="folk">${folk()}</table>
       <div id="faces">${facing()}</div>
@@ -793,30 +1269,26 @@ async function trip(name) {
           <option value="contributor">${say("参与者，可添加和整理照片、编辑每日文字", "Contributor · Add and sort photos, edit daily captions")}</option><option value="viewer">${say("观看者，可查看每日作品、下载组图和视频", "Viewer · View highlights and download carousels and movies")}</option></select>
         <div class="row"><button>${say("生成邀请链接", "Create invitation link")}</button><button type="button" class="light" id="show">${say("显示加入码", "Show join code")}</button></div>
         <p class="quiet" id="invited" hidden></p><div id="shown" hidden></div></form>
-        <div id="invites">${invitesList(invites)}</div>` : ""}</details>` : ""}
-    ${adds ? `<details class="fold" id="originals"><summary>${say("原片", "Originals")}<small>${accounts() ? owns ? say("可撤回这里列出的任意原片，也可更改自己上传的原片的可见范围", "Withdraw any original listed here, or change who can see your own")
-      : say("可撤回自己上传的原片，或更改可见范围", "Withdraw your originals or change who can see them") : say("可撤回任意原片", "Withdraw any original")}</small></summary><div id="sent"></div></details>` : ""}
-    ${adds || t.book.length ? `<details class="fold"><summary>${adds ? say("设置与纪念册", "Settings and book") : say("旅行纪念册", "Trip book")}</summary>
-      ${adds ? `<label>${say("设备名称（如 camera 或 phone-a，同一台设备请始终使用同一个名称）", "Device name (use the same name each time, such as camera or phone-a)")}</label><input id="device" value="${esc(deviceName)}" placeholder="camera">` : ""}
-      ${adds ? `<label>${say("封面、组图和纪念册的语言", "Language for covers, carousels and the book")}</label>${owns
-        ? `<select id="printed"><option value="zh"${lang(t) === "zh" ? " selected" : ""}>中文</option><option value="en"${lang(t) === "en" ? " selected" : ""}>English</option></select>
-          <p class="quiet" id="printedmsg"></p>` : `<p class="quiet">${LANG[lang(t)]}</p>`}` : ""}
-      <div class="row">${owns ? `<button id="make" class="light"${t.prepared && !t.withheld ? "" : " disabled"}>${say("制作纪念册", "Create book")}</button>` : ""}<span id="book">${books(name, t)}</span></div>
-      ${owns ? `<p class="quiet" id="unbooked" hidden></p>` : ""}
-      ${adds && t.jobs.length ? `<table><tr><th>${say("最近的任务", "Recent tasks")}</th><th>${say("结果", "Result")}</th><th>${say("用时", "Duration")}</th></tr>${t.jobs.map(j => `<tr><td>${esc(j.kind)} ${esc(j.options && j.options.date || "")}</td><td>${esc(j.state)}${j.exit ? " · " + j.exit : ""}</td><td>${j.seconds ? j.seconds + say(" 秒", " s") : ""}</td></tr>`).join("")}</table>` : ""}
-      ${owns ? `<div class="row"><button id="drop" class="light danger">${say("删除这趟旅行", "Delete this trip")}</button></div>` : ""}
-    </details>` : ""}`;
+        <div id="invites">${invitesList(invites)}</div>` : ""}`) : ""}
+    ${settings(owns ? `<div class="row"><button id="drop" class="light danger">${say("删除这趟旅行", "Delete this trip")}</button></div>` : "")}`;
   const $ = id => document.getElementById(id);
+  shares(view);
   busy($("progress"), t);
   let kept = () => {};
+  const pinned = m => (m ? m.pins.map(p => p.href + p.src).join() : "");
+  let charted = pinned(tripMap(name, t));
   const update = now => {
     $("counts").innerHTML = counts(now);
     $("held").hidden = !held(now);
     $("held").textContent = held(now);
     busy($("progress"), now);
     $("days").innerHTML = cards(name, now);
+    $("ways").innerHTML = underway(name, now, roll);
+    shares($("ways"));
     if ($("book")) $("book").innerHTML = books(name, now);
     if ($("make")) $("make").disabled = !now.prepared || Boolean(now.withheld);
+    const m = tripMap(name, now);
+    if (pinned(m) !== charted) { charted = pinned(m); canvas({...level, arrived: arrivedOf(now), map: m, again: true}); } else docked(arrivedOf(now));
     kept(now);
     track(now, update);
   };
@@ -858,7 +1330,7 @@ async function trip(name) {
     };
     const sort = async () => {
       const job = await post(`trips/${name}/prepare`).catch(err => err);
-      if (!(job instanceof Error)) { sorting.hidden = true; return watch(job, () => route()).catch(() => {}); }
+      if (!(job instanceof Error)) { sorting.hidden = true; sink($("addsheet")); return watch(job, () => route()).catch(() => {}); }
       if (job.message !== SIGNED_OUT) unsorted(job);
     };
     $("prepare").onclick = sort;
@@ -926,16 +1398,7 @@ async function trip(name) {
     };
   }
   if (owns) {
-    // The book made, followed until it ends, or why it could not be asked for, said under its button.
-    const booking = $("unbooked");
-    const book = async () => {
-      const job = await post(`trips/${name}/make`).catch(err => err);
-      if (!(job instanceof Error)) { booking.hidden = true; return watch(job, () => route()).catch(() => {}); }
-      if (job.message !== SIGNED_OUT && booking.isConnected) {
-        failure(booking, say(`纪念册制作失败。${cause(job)}。`, `Couldn’t create the book. ${cause(job)}`), job, book);
-      }
-    };
-    $("make").onclick = book;
+    booker(name);
     let printed = lang(t);
     $("printed").onchange = async e => {
       const chosen = e.target.value;
@@ -1024,10 +1487,10 @@ async function trip(name) {
       $("codeleft").textContent = say(`${whole} 秒后换新码`, `New code in ${whole} s`);
       if (left <= 0 && !fetching) code();
     };
-    fold.ontoggle = () => {
+    fold.addEventListener("sheet", () => {
       if (!owns) return;
       if (fold.open) { asks().catch(() => {}); poll(); } else { clearTimeout(polling); unshow(); }
-    };
+    });
     fold.onclick = async e => {
       const out = e.target.closest("[data-out]"), back = e.target.closest("[data-uninvite]"), answer = e.target.closest("[data-answer]");
       const copying = e.target.closest("[data-copy]"), sharing = e.target.closest("[data-share]"), facesAsked = e.target.closest("[data-faces]");
@@ -1097,6 +1560,8 @@ async function trip(name) {
       $("invite").elements.role.onchange = () => { if (ticker && !fetching) code(); };
     }
   }
+  canvas({level: "trip", up: ["#/", UP_TRIPS], arrived: arrivedOf(t), add: adds, make: adds || t.book.length > 0, map: tripMap(name, t)});
+  settle();
   track(t, update);
 }
 
@@ -1113,12 +1578,71 @@ function stale(made, t) {
 const AGAIN = say("重新生成后，这趟旅行的所有成员都会看到更新后的作品。",
   "Updating these highlights changes them for everyone in the trip.");
 
-function settingsFold(on, made) {
-  return `<details class="fold"><summary>${say("设置", "Settings")}</summary>${Object.entries(SWITCHES).map(([k, [label, note]]) =>
+function daySettings(on, made) {
+  return `<h3>${say("设置", "Settings")}</h3>${Object.entries(SWITCHES).map(([k, [label, note]]) =>
       `<label class="switch"><input type="checkbox" data-rule="${k}"${on(k) ? " checked" : ""}> ${label} <small>${note}</small></label>`).join("")}
     ${made ? `<p class="quiet" id="againnote">${AGAIN}</p>` : ""}
     <div class="row"><button id="again" class="light">${made ? say("应用设置并为所有人更新", "Apply settings and update for everyone")
-      : say("按当前设置生成当天作品", "Create highlights with these settings")}</button></div></details>`;
+      : say("按当前设置生成当天作品", "Create highlights with these settings")}</button></div>`;
+}
+function makeSheet(name, t, day) {
+  const owns = (t.role || "owner") === "owner", book = owns || t.book.length ? bookRow(name, t, owns) : "";
+  if (!day && !book) return "";
+  return sheet("makesheet", MAKE, day && book ? `<div class="scope" role="group" aria-label="${MAKE}"><button type="button" data-scope="day" aria-pressed="true">${say("这一天", "This day")}</button><button type="button" data-scope="trip" aria-pressed="false">${say("整趟旅行", "Whole trip")}</button></div>
+    <div data-scoped="day">${day}</div><div data-scoped="trip" hidden>${book}</div>` : day || book);
+}
+const arrivedOf = t => [(t.photos || 0) - (t.previews || 0), t.photos || 0];
+const momentHref = (name, date, m) => `#/day/${esc(name)}/${date}/m/${esc(m.id)}`;
+const photoHref = (name, date, m, n) => `${momentHref(name, date, m)}/${n}`;
+// A moment is never named after a stop the day hides, which the private record still names.
+function readDay(name, date, record) {
+  const v = "?v=" + encodeURIComponent(record.made.finished), base = `${ROOT}trips/${encodeURIComponent(name)}/days/${date}/`;
+  const whole = f => base + f + v, small = f => (record.previews ? base + "small/" + f + v : whole(f));
+  const picks = new Map(record.picks.map(p => [p.number, p])), passed = new Map((record.passed || []).map(q => [q.number, q]));
+  const pages = new Map(record.carousel.filter(c => c.number != null).map(c => [c.number, c]));
+  const stops = record.stops || [], hidden = new Set((record.hidden || []).map(h => h.stop));
+  const gone = new Set([...hidden].map(i => (stops[i] || {}).name).filter(Boolean));
+  const picture = n => {
+    const p = picks.get(n), c = pages.get(n), q = passed.get(n);
+    return p && p.print && !record.waits && !record.previews ? whole(p.print) : c ? small(c.file) : q && q.small ? whole(q.small) : "";
+  };
+  const timeOf = n => (picks.get(n) || passed.get(n) || {}).time || "";
+  const named = m => m.stop != null && !hidden.has(m.stop) && Boolean(m.place) && !gone.has(m.place);
+  const photos = m => {
+    const shown = (m.candidates || m.photographs || []).filter(n => picture(n)), order = list => list.sort((a, b) => timeOf(a).localeCompare(timeOf(b)) || a - b);
+    return [...order(shown.filter(n => picks.has(n))), ...order(shown.filter(n => !picks.has(n)))];
+  };
+  const top = m => (picture(m.representative) ? m.representative : photos(m)[0]);
+  // A pick prints no place that names a stop the day hides, as the pictures to share print it.
+  return {picture, picks, passed, stops, hidden, photos, top, when: n => timeOf(n).slice(11, 16), moments: (record.moments || []).filter(m => m.id),
+    place: p => (p.place && !gone.has(p.place) ? p.place : ""),
+    title: m => (named(m) ? m.place : say(`第 ${m.moment} 个时刻`, `Moment ${m.moment}`))};
+}
+const MOMENTS = say("时刻", "Moments");
+function stacks(name, date, read) {
+  if (!read.moments.length) return "";
+  return `<h2>${MOMENTS}</h2><div class="spine">${read.moments.map(m => {
+    const top = read.top(m), behind = read.photos(m).filter(n => n !== top).slice(0, 2).reverse(), k = (m.photographs || []).length;
+    return `<a class="stack" href="${momentHref(name, date, m)}"><span class="when">${esc((m.start || "").slice(11, 16))}</span><span class="pile">${behind.map((n, i) => `<img class="b${behind.length - i}" src="${esc(read.picture(n))}" alt="" loading="lazy">`).join("")}${top != null
+      ? `<img src="${esc(read.picture(top))}" alt="" loading="lazy" data-fly="moment:${esc(m.id)}">` : ""}${k > 1 ? `<span class="n">${k}</span>` : ""}</span>
+      <b>${esc(read.title(m))}</b><small>${esc(say(`${k} 张照片`, many(k, "photo")))}${m.picks.length ? " · " + esc(say(`${m.picks.length} 张精选`, many(m.picks.length, "pick"))) : ""}</small></a>`;
+  }).join("")}</div>`;
+}
+// No stop the day hides is drawn, whatever the record holds of it.
+function dayMap(name, date, read) {
+  const stops = read.stops.map((s, i) => ({s, i})).filter(({s, i}) => !read.hidden.has(i) && placeable(s.centre)), at = new Map(stops.map(({s, i}) => [i, s.centre]));
+  const here = read.moments.filter(m => at.has(m.stop)), shared = {};
+  for (const m of here) (shared[m.stop] ||= []).push(m);
+  const pins = here.map(m => {
+    const group = shared[m.stop], turn = 2 * Math.PI * group.indexOf(m) / group.length - Math.PI / 2, r = group.length > 1 ? 26 : 0;
+    const top = read.top(m), when = (m.start || "").slice(11, 16), title = read.title(m);
+    return {at: at.get(m.stop), u: unit(at.get(m.stop)), dx: r * Math.cos(turn), dy: r * Math.sin(turn), kind: "moment", href: momentHref(name, date, m),
+      key: `moment:${m.id}`, src: top != null ? read.picture(top) : "", name: [when, title].filter(Boolean).join(" · "), label: when || title, small: when ? title : ""};
+  });
+  const walk = [...stops].sort((a, b) => String(a.s.start || "").localeCompare(String(b.s.start || ""))).map(({s}) => unit(s.centre));
+  const spread = spanned(widest(stops.map(({s}) => s.centre)));
+  return {kind: "day", pins, line: walk, least: 1200,
+    note: stops.length > 1 ? say(`按这一天缩放 · 都在 ${spread} 内`, `Fitted to this day · all within ${spread}`) : say("按这一天缩放", "Fitted to this day")};
 }
 
 // A ZIP of the pictures as they are, which needs no compression: a JPEG does not get smaller.
@@ -1179,12 +1703,19 @@ async function day(name, date) {
   const made = t.days[date], can = t.role !== "viewer";
   const saved = JSON.parse(localStorage.getItem("switches:" + name) || "{}");
   const on = k => made ? (ASKED.includes(k) ? made.on.includes(k) : !made.off.includes(k)) : saved[k] ?? !ASKED.includes(k);
+  const ways = sheet("waysheet", UNDERWAY, underway(name, t, accounts() ? null : d => d));
+  const chrome = map => {
+    canvas({level: "day", up: [`#/trip/${esc(name)}`, `‹ ${esc(t.title)}`], arrived: arrivedOf(t), add: can, adds: `#/trip/${encodeURIComponent(name)}`,
+      make: Boolean(byId("makesheet")), map});
+    settle();
+    shares(view);
+  };
   if (made && t.withheld) {
-    view.innerHTML = `<nav class="crumbs"><a href="#/trip/${esc(name)}">‹ ${esc(t.title)}</a></nav>
-      <div class="start"><p class="eyebrow">${dated(date)}</p><h1>${say("当天作品需要更新", "These highlights need updating")}</h1>
+    view.innerHTML = `<div class="start"><p class="eyebrow">${dated(date)}</p><h1>${say("当天作品需要更新", "These highlights need updating")}</h1>
       <p class="quiet">${say(`有原片被撤回。${t.preparing ? "正在重新整理剩余照片，完成后即可查看当天作品。" : "照片需要重新整理，之后才能重新制作当天作品。"}`,
         `Some originals were withdrawn. ${t.preparing ? "You can view the highlights once the remaining photos have been sorted."
-          : "The remaining photos need sorting again before this day can be made again."}`)}</p></div>`;
+          : "The remaining photos need sorting again before this day can be made again."}`)}</p></div>${ways}${settings()}`;
+    chrome(null);
     const wait = later => (later.withheld ? track(later, wait) : route());
     track(t, wait);
     return;
@@ -1197,8 +1728,7 @@ async function day(name, date) {
     {running: "Sycamo is picking the day’s best photos. Covers and a carousel will appear here first, followed by Live Photos, other looks and a movie.",
       queued: "Sycamo will start once the tasks ahead of it finish. The highlights will appear here by themselves.",
       waits: "Once the photos are sorted, Sycamo will create the highlights and show them here."});
-    view.innerHTML = `<nav class="crumbs"><a href="#/trip/${esc(name)}">‹ ${esc(t.title)}</a></nav>
-      <div class="start"><p class="eyebrow">${dated(date)}</p>
+    view.innerHTML = `<div class="start"><p class="eyebrow">${dated(date)}</p>
       <h1>${heads[now] || say("当天还没有作品", "No highlights yet")}</h1>
       <p class="quiet">${now ? says[now]
         : can ? say("梧桐记会挑出当天最好的照片，生成十多款封面、组图和视频。选一套喜欢的样式就能分享。",
@@ -1206,10 +1736,12 @@ async function day(name, date) {
           : say("发起人或参与者生成当天作品后，你就能在这里查看。", "You’ll see the highlights here once the trip owner or a contributor creates them.")}</p>
       <div class="quiet progress" id="making" hidden></div>
       <div class="sofar" id="sofar" role="group" aria-label="${say("已生成的页面", "Pages ready so far")}" hidden></div>${now || !can ? ""
-        : `<button id="go">${say("生成当天作品", "Create highlights")}</button>`}</div>${can ? settingsFold(on, made) : ""}`;
+        : `<button id="go">${say("生成当天作品", "Create highlights")}</button>`}</div>${makeSheet(name, t, can ? daySettings(on, made) : "")}${ways}${settings()}`;
+    chrome(null);
     const make = () => build(name, date).catch(() => {});
     if (!now && can) document.getElementById("go").onclick = make;
-    if (can) document.getElementById("again").onclick = make;
+    if (can) document.getElementById("again").onclick = () => { sink(byId("makesheet")); make(); };
+    if (byId("make")) booker(name);
     // A day that waits for the sorting shows how far the sorting has gone, and a day being made the pages drawn so far.
     const making = later => {
       const state = stage(later, date) || (waits(later) ? "waits" : ""), p = later.progress;
@@ -1233,11 +1765,11 @@ async function day(name, date) {
   if (opening.failed) {
     if (opening.failed.message === SIGNED_OUT) return;
     const reason = esc(cause(opening.failed));
-    view.innerHTML = `<nav class="crumbs"><a href="#/trip/${esc(name)}">‹ ${esc(t.title)}</a></nav>
-      <div class="start"><p class="eyebrow">${dated(date)}</p><h1>${say("无法打开你的版本", "Couldn’t open your version")}</h1>
+    view.innerHTML = `<div class="start"><p class="eyebrow">${dated(date)}</p><h1>${say("无法打开你的版本", "Couldn’t open your version")}</h1>
       <p class="quiet">${say(`无法加载你当天的版本。${reason}。为防止覆盖已保存的内容，加载完成前暂时无法编辑。`,
         `Couldn’t load your version. ${reason} Editing is paused until it loads so you don’t overwrite saved changes.`)}</p>
-      <button id="reopen">${say("再试一次", "Try again")}</button></div>`;
+      <button id="reopen">${say("再试一次", "Try again")}</button></div>${ways}${settings()}`;
+    chrome(null);
     document.getElementById("reopen").onclick = () => route();
     return;
   }
@@ -1312,14 +1844,18 @@ async function day(name, date) {
     return `background-image:url("${small(c.file)}");background-size:${PAGE[0] * k}px ${PAGE[1] * k}px;`
       + `background-position:${-(l + (w - side / k) / 2) * k}px ${-(t + (h - side / k) / 2) * k}px`;
   };
+  const read = readDay(name, date, record);
   const lines = record.carousel.filter(c => said[c.number]).map((c, k) => {
     const p = said[c.number];
     return `<label class="caption"><i class="thumb" data-square="${esc(square(c))}"></i>
-      <input data-sha="${esc(p.sha256)}" data-was="${esc(p.caption || "")}" value="${esc(p.caption || "")}" placeholder="${esc(p.place || (can ? say("添加一句说明", "Add a caption") : ""))}"
+      <input data-sha="${esc(p.sha256)}" data-was="${esc(p.caption || "")}" value="${esc(p.caption || "")}" placeholder="${esc(read.place(p) || (can ? say("添加一句说明", "Add a caption") : ""))}"
         maxlength="40" enterkeyhint="done" aria-label="${say(`第 ${k + 1} 张照片的说明`, `Caption for photo ${k + 1}`)}"${ro}></label>`;
   }).join("");
-  view.innerHTML = `<nav class="crumbs"><a href="#/trip/${esc(name)}">‹ ${esc(t.title)}</a></nav>
-    <section class="studio">
+  const cover = face(name, date, made, true);
+  view.innerHTML = `<div class="lede placeonly">${cover ? `<img class="cover" src="${esc(cover)}" alt="" data-head data-fly="day:${date}">` : ""}<div class="meta">
+      <p class="eyebrow">${esc(dated(date))}</p><h1>${esc(record.title || t.title)}</h1>
+      ${read.moments.length ? `<p class="quiet">${esc(say(`${read.moments.length} 个时刻`, many(read.moments.length, "moment")))}</p>` : ""}</div></div>
+    <section class="studio timeonly">
       <div class="stage"><div class="frame"><div class="slides" id="slides"></div>
         <button class="nav prev" id="prev" aria-label="${say("上一张", "Previous")}">‹</button><button class="nav next" id="next" aria-label="${say("下一张", "Next")}">›</button></div>
         <div class="under"><div class="dots" id="dots"></div><span class="counter" id="counter"></span></div>
@@ -1329,7 +1865,6 @@ async function day(name, date) {
         <div class="version"><span id="whose" title="${say("封面、样式和页面的改动只保存在你的版本中。设为共享版本后，没有个人版本的成员都能看到。替换照片或修改文字会影响所有人。",
           "Cover, look and page changes stay in your version. Set it as the group version to show it to anyone without a personal version. Swapping photos or editing text changes the highlights for everyone.")}"></span>
           <button id="publish" class="small light" hidden>${say("设为共享版本", "Set as group version")}</button><button id="reset" class="small light" hidden>${say("还原", "Reset")}</button></div>
-        <div class="notice" id="trouble" role="alert" hidden><span></span><button class="small">${say("再试一次", "Try again")}</button></div>
         <p class="quiet note" id="note"></p></div>
       <div class="panel">
         <p class="eyebrow">${say(`${dotted(date)} ${weekday(date)} · ${record.picks.length} 张精选${record.food && record.food.photos.length ? ` · 美食 ${record.food.photos.length} 张` : ""}`,
@@ -1359,7 +1894,6 @@ async function day(name, date) {
         <div class="shapes" id="shapes"><button class="small light" data-shape="3:4">${say("小红书 3:4", "3:4 post")}</button><button class="small light" data-shape="9:16">${say("抖音 9:16", "9:16 full screen")}</button></div>
         <video class="film" id="film" controls playsinline preload="metadata" hidden></video>
         <div class="row"><button id="filmgo" class="light"></button></div>
-        ${can ? settingsFold(on, made) : ""}
         <details class="fold"><summary>${say("为什么选这些照片", "Why these photos?")}</summary><table><tr><th>${say("精选", "Pick")}</th><th>${say("时间", "Time")}</th><th>${say("入选原因", "Reason")}</th></tr>
           ${record.picks.map(p => `<tr><td>#${p.number}</td><td>${esc((p.time || "").slice(11, 16))}</td><td>${esc(RULES[p.rule] || p.rule)}${p.lead ? say(" · 主图", " · lead") : ""}</td></tr>`).join("")}</table>
           <p class="quiet">${say(`未入选 ${record.passed.length} 张。${Object.entries(reasons).map(([r, n]) => `${esc(REASONS[r] || r)} ${n}`).join("，")}`,
@@ -1368,12 +1902,16 @@ async function day(name, date) {
             `These covers weren’t made. ${skipped.map(p => `${esc(named(p))} (${esc(skip(p.skipped))})`).join(", ")}`)}</p>` : ""}</details>
       </div>
     </section>
+    ${stacks(name, date, read)}
+    <div class="notice" id="trouble" role="alert" hidden><span></span><button class="small">${say("再试一次", "Try again")}</button></div>
+    ${makeSheet(name, t, can ? daySettings(on, made) : "")}${ways}${settings()}
     <dialog class="sheet" id="swapper"><h2>${say("换一张", "Swap photo")}<small id="swapwhat"></small></h2>
       <p class="quiet">${say("从当天未入选的照片中选一张替换。当天作品会重新生成，这趟旅行的所有成员都会看到新照片。",
         "Choose a replacement from the photos left out of this day’s selection. The highlights will be made again with the new photo for everyone in the trip.")}</p>
       <div class="passed" id="passed"></div>
       <div class="row"><button id="swapgo" disabled>${say("为所有人替换", "Swap for everyone")}</button><button id="swapno" class="light">${say("取消", "Cancel")}</button></div></dialog>`;
   view.querySelectorAll("[data-square]").forEach(i => { i.style.cssText = i.dataset.square; });
+  chrome(dayMap(name, date, read));
   const $ = id => document.getElementById(id);
   const strip = $("slides"), note = $("note"), troubled = $("trouble");
   const at = () => Math.round(strip.scrollLeft / Math.max(1, strip.clientWidth));
@@ -1390,7 +1928,7 @@ async function day(name, date) {
   const go = i => strip.scrollTo({left: i * strip.clientWidth, behavior: "smooth"});
   function paintStage(keep) {
     const list = slides(), i = keep ? Math.min(at(), list.length - 1) : 0;
-    strip.innerHTML = list.map((f, k) => `<figure class="slide"><img src="${esc(full(f))}" alt="" loading="${k < 2 ? "eager" : "lazy"}" decoding="async"></figure>`).join("");
+    strip.innerHTML = list.map((f, k) => `<figure class="slide"><img src="${esc(full(f))}" alt="" loading="${k < 2 ? "eager" : "lazy"}" decoding="async"${k ? "" : ` data-head data-fly="day:${date}"`}></figure>`).join("");
     $("dots").innerHTML = list.map((_, k) => `<i data-i="${k}"></i>`).join("");
     strip.scrollLeft = Math.max(0, i) * strip.clientWidth;
     mark();
@@ -2019,7 +2557,8 @@ async function day(name, date) {
   };
   // A day made again changes it for everyone, which the line before each button that does it says.
   const remake = () => build(name, date).catch(() => {});
-  if (can) $("again").onclick = remake;
+  if (can) $("again").onclick = () => { sink($("makesheet")); remake(); };
+  if ($("make")) booker(name);
   const redo = $("redo");
   if (redo) redo.onclick = remake;
   // What the day leaves for later, said above the choices while the service makes it, or that it was not made.
@@ -2087,6 +2626,56 @@ async function day(name, date) {
   };
 }
 
+// A day made again has new moments, so a link to a moment it no longer holds opens the day.
+const downTo = (name, date) => { history.replaceState(null, "", `#/day/${name}/${date}`); return day(name, date); };
+const whyOf = (read, n) => { const p = read.picks.get(n), q = read.passed.get(n); return p ? RULES[p.rule] || p.rule : q ? REASONS[q.reason] || q.reason : ""; };
+const near = n => say(`${n} 张相近`, many(n, "similar photo"));
+
+async function moment(name, date, id) {
+  const t = await api("trips/" + name), can = t.role !== "viewer";
+  if (!t.days[date] || t.withheld) return downTo(name, date);
+  const record = await api(`trips/${name}/days/${date}/day.private.json`), read = readDay(name, date, record), m = read.moments.find(x => x.id === id);
+  if (!m) return downTo(name, date);
+  const list = read.photos(m), chosen = list.filter(n => read.picks.has(n)), under = n => list.filter(k => !read.picks.has(k) && (read.passed.get(k) || {}).like === n);
+  const folded = new Set(chosen.flatMap(under)), others = list.filter(k => !read.picks.has(k) && !folded.has(k)), top = read.top(m), k = (m.photographs || []).length;
+  const item = n => `<figure class="item"><a href="${photoHref(name, date, m, n)}"><img src="${esc(read.picture(n))}" alt="" loading="lazy" data-fly="photo:${n}"></a>
+    <figcaption>${esc([read.when(n), whyOf(read, n)].filter(Boolean).join(" · "))}</figcaption>${under(n).length && read.picks.has(n) ? `<details><summary>${esc(near(under(n).length))}</summary><div class="dups">${under(n).map(j =>
+      `<a href="${photoHref(name, date, m, j)}"><img src="${esc(read.picture(j))}" alt="" loading="lazy" data-fly="photo:${j}"></a>`).join("")}</div></details>` : ""}</figure>`;
+  const span = [m.start, m.end].filter(Boolean).map(x => x.slice(11, 16)).filter((x, i, all) => all.indexOf(x) === i).join("–");
+  view.innerHTML = `<div class="lede">${top != null ? `<img class="cover" src="${esc(read.picture(top))}" alt="" data-head data-fly="moment:${esc(m.id)}">` : ""}<div class="meta">
+      <p class="eyebrow">${esc([dated(date), span].filter(Boolean).join(" · "))}</p><h1>${esc(read.title(m))}</h1>
+      <div class="work"><span>${esc(say(`${k} 张照片`, many(k, "photo")))}</span><span>${esc(say(`${chosen.length} 张精选`, many(chosen.length, "pick")))}</span>${folded.size
+        ? `<span>${esc(near(folded.size))}</span>` : ""}${others.length ? `<span>${esc(say(`${others.length} 张未入选`, `${others.length} not picked`))}</span>` : ""}${m.set_aside
+        ? `<span>${esc(say(`${m.set_aside} 张已搁置`, `${m.set_aside} set aside`))}</span>` : ""}</div></div></div>
+    <div class="gallery">${chosen.map(item).join("")}</div>
+    ${others.length ? `<section class="leftout"><h2>${say("未入选", "Not picked")}</h2><div class="gallery">${others.map(item).join("")}</div></section>` : ""}
+    ${sheet("waysheet", UNDERWAY, underway(name, t, accounts() ? null : d => d))}${settings()}`;
+  canvas({level: "moment", up: [`#/day/${esc(name)}/${date}`, `‹ ${esc(dated(date))}`], arrived: arrivedOf(t), add: can, adds: `#/trip/${encodeURIComponent(name)}`,
+    make: can || t.book.length > 0, makes: `#/day/${encodeURIComponent(name)}/${date}`});
+  settle();
+  shares(view);
+}
+
+async function photo(name, date, id, num) {
+  const t = await api("trips/" + name);
+  if (!t.days[date] || t.withheld) return downTo(name, date);
+  const [record, people] = await Promise.all([api(`trips/${name}/days/${date}/day.private.json`), accounts() ? api(`trips/${name}/people`).catch(() => []) : []]);
+  const read = readDay(name, date, record), m = read.moments.find(x => x.id === id);
+  if (!m) return downTo(name, date);
+  const list = read.photos(m), n = Number(num), i = list.indexOf(n);
+  if (i < 0) { history.replaceState(null, "", momentHref(name, date, m)); return moment(name, date, id); }
+  const names = Object.fromEntries(people.map(p => [p.person, p.name])), roll = (read.picks.get(n) || read.passed.get(n) || {}).roll;
+  const step = (j, way, label, mark) => (list[j] != null ? `<a class="button light small" data-step="${way}" href="${photoHref(name, date, m, list[j])}" aria-label="${label}">${mark}</a>`
+    : `<span class="button light small off" aria-hidden="true">${mark}</span>`);
+  view.innerHTML = `<div class="viewer"><img class="big" src="${esc(read.picture(n))}" alt="" data-head data-fly="photo:${n}">
+      <p class="by">${esc([read.when(n), roll ? rolled(roll, names) : "", whyOf(read, n)].filter(Boolean).join(" · "))}</p>
+      <div class="row">${step(i - 1, "prev", say("上一张照片", "Previous photo"), "‹")}<span class="counter">${i + 1} / ${list.length}</span>${step(i + 1, "next", say("下一张照片", "Next photo"), "›")}</div></div>
+    <nav class="thumbs" aria-label="${say("这个时刻的照片", "Photos of this moment")}">${list.map(j => `<a href="${photoHref(name, date, m, j)}" aria-current="${j === n}"><img src="${esc(read.picture(j))}" alt="" loading="lazy"></a>`).join("")}</nav>
+    ${settings()}`;
+  canvas({level: "photo", up: [momentHref(name, date, m), `‹ ${esc(read.title(m))}`]});
+  settle();
+}
+
 // The day made, or made again for everyone, with the settings as they stand, which the page opens once it is made. A
 // day that could not be asked for is said at the foot of the window as one that failed is, and both are left to the
 // caller, whose page stays as it is.
@@ -2107,13 +2696,11 @@ async function build(name, date) {
   return done;
 }
 
-// A person's own page: their devices, a code that lets another device of theirs in, a code for an agent that may only
-// send originals to one trip, and leaving the service.
-async function account() {
+async function account(box) {
   const [devices, list] = await Promise.all([api("devices"), api("trips")]);
   const titles = Object.fromEntries(list.map(t => [t.trip, t.title])), ours = list.filter(t => t.role !== "viewer");
   const always = () => me.faces ? say("取消对所有旅行的统一授权", "Stop agreeing for every trip") : say("对我参加的所有旅行统一授权", "Agree for every trip I’m in");
-  view.innerHTML = `<nav class="crumbs"><a href="#/">‹ ${say("旅行", "Trips")}</a></nav><h1>${esc(me.name)}</h1>
+  box.innerHTML = `<p class="who">${esc(me.name)}</p>
     <h2>${say("已登录的设备", "Signed-in devices")}</h2><table id="devices">${devices.map(d => `<tr><td>${KIND[d.kind] || esc(d.kind)}${d.this ? say("（当前设备）", " (this device)") : ""}</td>
       <td>${d.added ? say(dateOf(d.added) + "登录", "Signed in " + dateOf(d.added)) : ""}${d.scope === "upload" ? `<br><small class="quiet">${say(`仅可向“${esc(titles[d.trip] || d.trip)}”上传原片，有效期至 ${dateOf(d.until)}${d.bytes ? `，已上传 ${sized(d.sent)}，最多 ${sized(d.bytes)}` : ""}`,
         `Can upload originals only to “${esc(titles[d.trip] || d.trip)}”, until ${dateOf(d.until)}.${d.bytes ? ` ${sized(d.sent)} of ${sized(d.bytes)} uploaded.` : ""}`)}</small>` : ""}</td>
@@ -2180,6 +2767,7 @@ async function account() {
       await post("me/remove");
       me = null;
       $("who").textContent = "";
+      canvas({level: "gate"});
       view.innerHTML = `<div class="start"><h1>${say("账号已删除", "Account deleted")}</h1><p class="quiet">${say("你创建的旅行和上传的原片均已删除。感谢你使用梧桐记。",
         "The trips you created and the originals you uploaded have been deleted. Thank you for using Sycamo.")}</p></div>`;
     } catch (err) {
@@ -2193,6 +2781,8 @@ let opened = "";
 // What keeps the studio's words typed and not saved under the day when it is drawn again in place, as when the day is
 // made again, and whether it kept any, which the day then says.
 let keepWords = null, carried = false;
+// The sheets a level drawn again in place keeps open, as when someone is let in or a day is made.
+const KEPT = new Set(["settingssheet", "privacysheet", "people", "waysheet"]);
 async function route() {
   clearTimeout(ticking);
   tracking++;
@@ -2201,29 +2791,44 @@ async function route() {
   carried = Boolean(keepWords && location.hash === opened && keepWords());
   keepWords = null;
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+  const same = location.hash === opened, first = !opened, before = level.level;
+  const keep = same ? [...document.querySelectorAll("dialog.sheet[open]")].map(b => b.id).filter(id => KEPT.has(id)) : [];
+  const flight = same || first ? (tapped = null) : takeoff();
   try {
     if (parts[0] === "join") return await join(parts[1]);
     me = await api("me");
     // A device that waits on its request to join a trip may only learn how the request stands.
     if (me.request && location.hash !== "#/wait/" + me.request) history.replaceState(null, "", "#/wait/" + me.request);
     document.getElementById("who").innerHTML = me.person ? `<a href="#/me">${esc(me.name)}</a>` : me.request ? "" : esc(me.device);
+    const [at, name, date, under, id, num] = parts;
     if (me.request) pending(me.request);
-    else if (parts[0] === "wait" && parts[1] && accounts()) pending(parts[1]);
-    else if (parts[0] === "trip" && parts[1]) await trip(parts[1]);
-    else if (parts[0] === "day" && parts[1] && parts[2]) await day(parts[1], parts[2]);
-    else if (parts[0] === "me" && accounts()) await account();
+    else if (at === "wait" && name && accounts()) pending(name);
+    else if (at === "trip" && name) await trip(name);
+    else if (at === "day" && name && date && under === "m" && id && num) await photo(name, date, id, num);
+    else if (at === "day" && name && date && under === "m" && id) await moment(name, date, id);
+    else if (at === "day" && name && date) await day(name, date);
+    else if (at === "me" && accounts()) { await trips(); keep.push("settingssheet"); }
     else await trips();
     // A page drawn again in place, as when a day is made, keeps where it was read.
-    if (location.hash !== opened) scrollTo(0, 0);
+    if (location.hash !== opened) { scrollTo(0, 0); journal.scrollTop = 0; }
     opened = location.hash;
+    for (const box of keep.map(byId)) rise(box, null, same);
+    const asked = wanted && byId(wanted);
+    wanted = null;
+    if (asked) rise(asked);
+    if (flight && level.level !== before) land(flight);
+    if (!same && !first) unfold();
   } catch (err) {
     // What could not be opened is said with a way to load it again.
     if (err.message !== SIGNED_OUT) {
+      canvas({level: "gate", up: parts.length ? ["#/", UP_TRIPS] : null});
       view.innerHTML = `<p class="quiet" id="failed"></p>`;
       unread(document.getElementById("failed"), err.status === 410 ? say("部分照片已不再对全员可见，正在重新生成不含这些照片的当天作品。请稍后再打开。",
         "Some photos are no longer shared with everyone, and this day’s highlights are being made again without them. Try again shortly.")
         : say(`出错了。${why(err)}。`, `Something went wrong. ${why(err)}`), () => route());
     }
+  } finally {
+    if (flight && !flight.done) flight.ghost.remove();
   }
 }
 window.addEventListener("hashchange", route);
