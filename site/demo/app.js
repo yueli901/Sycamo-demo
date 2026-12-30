@@ -225,8 +225,7 @@ function flip(next) {
   lensed();
   if (!document.body.hasAttribute("data-mapped")) return;
   const after = journal.getBoundingClientRect();
-  if (still()) journal.animate([{opacity: 0}, {opacity: 1}], {duration: 200});
-  else journal.animate([{transform: `translate(${before.left - after.left}px, ${before.top - after.top}px)`}, {transform: "none"}], {duration: D, easing: EASE});
+  if (!still()) journal.animate([{transform: `translate(${before.left - after.left}px, ${before.top - after.top}px)`}, {transform: "none"}], {duration: D, easing: EASE});
   refit();
 }
 lenses.onclick = e => { const b = e.target.closest("[data-lens]"); if (b) flip(b.dataset.lens); };
@@ -510,7 +509,6 @@ document.addEventListener("click", e => { tapped = e.target.closest("a, button")
 function takeoff() {
   const from = tapped;
   tapped = null;
-  for (const old of document.querySelectorAll(".flight")) old.remove();
   if (still()) return null;
   const down = from && from.isConnected && !crumb.contains(from) ? (from.matches("img[data-fly]") ? from : from.querySelector("img[data-fly]")) : null;
   const img = down || [...view.querySelectorAll("img[data-head]")].find(i => i.getClientRects().length);
@@ -519,23 +517,23 @@ function takeoff() {
   if (r.width < 8 || r.bottom < 0 || r.top > innerHeight) return null;
   const ghost = Object.assign(document.createElement("img"), {className: "flight", src: img.currentSrc || img.src, alt: ""});
   Object.assign(ghost.style, {width: r.width + "px", height: r.height + "px", transform: `translate(${r.left}px, ${r.top}px)`, borderRadius: getComputedStyle(img).borderRadius});
-  document.body.append(ghost);
   return {ghost, r, key: img.dataset.fly, down: Boolean(down)};
 }
 function land(f) {
   if (!f) return;
-  f.done = true;
   const seen = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
   const to = f.down ? [...view.querySelectorAll("[data-head]")].find(seen) : [...document.querySelectorAll("img[data-fly]")].find(i => i.dataset.fly === f.key && seen(i));
-  if (!to) { f.ghost.animate([{opacity: 1}, {opacity: 0}], {duration: 200}).onfinish = () => f.ghost.remove(); return; }
+  if (!to) return;
   const r = to.getBoundingClientRect();
+  document.body.append(f.ghost);
   to.style.visibility = "hidden";
-  f.ghost.animate([{width: f.r.width + "px", height: f.r.height + "px", transform: `translate(${f.r.left}px, ${f.r.top}px)`},
+  const motion = f.ghost.animate([{width: f.r.width + "px", height: f.r.height + "px", transform: `translate(${f.r.left}px, ${f.r.top}px)`},
     {width: r.width + "px", height: r.height + "px", transform: `translate(${r.left}px, ${r.top}px)`, borderRadius: getComputedStyle(to).borderRadius}],
-  {duration: D, easing: EASE, fill: "forwards"}).onfinish = () => { to.style.visibility = ""; f.ghost.remove(); };
+  {duration: D, easing: EASE, fill: "forwards"});
+  motion.onfinish = motion.oncancel = () => { to.style.visibility = ""; f.ghost.remove(); };
 }
 function unfold() {
-  if (still()) { view.animate([{opacity: 0}, {opacity: 1}], {duration: 200}); return; }
+  if (still()) return;
   const units = [...view.querySelectorAll(".lede, .card, .stack, .item, .viewer, .studio, .start, .ways")].filter(u => u.getClientRects().length && !u.closest("dialog")).slice(0, 14);
   units.forEach((u, i) => u.animate(u.matches(".card, .stack, .item")
     ? [{opacity: 0, transform: "perspective(800px) rotateX(-62deg)", transformOrigin: "50% 0"}, {opacity: 1, transform: "none", transformOrigin: "50% 0"}]
@@ -543,14 +541,15 @@ function unfold() {
 }
 
 const NOTICED = say("隐私说明", "Privacy notice");
+const SETTINGS = say("设置与隐私", "Settings and privacy");
 function settings(extra = "") {
-  return sheet("settingssheet", say("设置与隐私", "Settings and privacy"), `<div class="promise">
+  return sheet("settingssheet", SETTINGS, `${accounts() ? `<div id="account"><p class="quiet" role="status">${say("正在加载账号…", "Loading account…")}</p></div>` : ""}
+    <div class="row"><button type="button" class="light small" data-sheet="privacysheet">${NOTICED}</button></div>${extra}`)
+    + sheet("privacysheet", NOTICED, `<div class="promise">
       <p><b>${say("不用外部 AI", "No outside AI")}</b> ${say("照片和文字都不发给 AI 公司，也不交给大语言模型，所有处理都在运行梧桐记的服务器上完成。",
         "No photograph or word goes to an AI company or a large language model. The work is done on the server that runs Sycamo.")}</p>
       <p><b>${say("不卖，不外传", "Not sold or passed on")}</b> ${say("你发来的东西不卖、不交给别人用，也不拿去训练 AI 模型。", "Nothing you send is sold or given to anyone else to use, and none of it trains an AI model.")}</p></div>
-    ${accounts() ? `<div id="account"></div>` : ""}${extra}
-    <div class="row"><button type="button" class="light small" data-sheet="privacysheet">${NOTICED}</button></div>`)
-    + sheet("privacysheet", NOTICED, `<p class="quiet" id="privacy"></p>`);
+    <p class="quiet" id="privacy"></p>`);
 }
 function settle() {
   const box = byId("settingssheet"), told = byId("privacysheet");
@@ -612,11 +611,13 @@ async function signIn(said = "", code = "") {
   view.innerHTML = `<img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${say("登录", "Sign in")}</h1><p class="quiet">${s.accounts === false
       ? say("如果你自己搭建了服务，请在服务器上运行 <code>sycamo serve 目录 --add-device 名字</code>，然后在这里输入生成的设备令牌。这台设备会保持登录。",
         "If you host Sycamo yourself, run <code>sycamo serve FOLDER --add-device NAME</code> on your server and enter the device token here. You’ll stay signed in on this device.")
-      : say("加入旅行时，可以打开邀请链接、扫描二维码，或在这里输入发起人提供的六位加入码。已有账号？在已登录的浏览器里点右上角的名字，获取配对码并填在这里。这台设备会保持登录。",
-        "To join a trip, open the invitation link, scan the QR code or enter the six-digit code from the trip owner. Already have an account? In a browser where you’re signed in, select your name in the top right and get a pairing code. Enter it here to stay signed in on this device.")}</p>
+      : say("用 iPhone 登录过梧桐记？点「设置」里的「在网页上登录」，在这里输入配对码。也可以在已登录的浏览器里点右上角的名字获取配对码。",
+        "Already on iPhone? In Sycamo, go to Settings → Sign in on the web and enter the code here. You can also get a code by selecting your name in a browser where you’re signed in.")}</p>
+    ${s.accounts === false || code ? "" : `<p class="quiet">${say("加入旅行？打开邀请链接、扫描二维码，或输入发起人提供的六位加入码。", "Joining a trip? Open the invitation link, scan the QR code or enter the trip owner’s six-digit code.")}</p>`}
     ${code ? `<p class="quiet">${say("配对码已填好。点“登录”即可在这个浏览器中登录。要登录 iPhone 上的梧桐记 App，请在装有 App 的 iPhone 上用相机扫描配对二维码。",
       "The pairing code is filled in. Select Sign in to sign in on this browser. To sign in to the Sycamo app instead, scan the pairing QR code with the Camera on an iPhone that has the app.")}</p>` : ""}
-    <form class="box" id="in"><label>${s.accounts === false ? say("配对码或设备令牌", "Pairing code or device token") : say("配对码、加入码或设备令牌", "Pairing code, join code or device token")}</label><input id="token" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${esc(code)}">
+    <form class="box" id="in"><label for="token">${s.accounts === false ? say("配对码或设备令牌", "Pairing code or device token") : say("配对码、加入码或设备令牌", "Pairing code, join code or device token")}</label><input id="token" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${esc(code)}">
+      ${s.accounts === false ? "" : `<p class="quiet">${say("登录后，这台设备会保持登录状态。", "You’ll stay signed in on this device.")}</p>`}
       <div class="row"><button>${say("登录", "Sign in")}</button></div><p id="msg" class="quiet">${esc(said)}</p></form><p class="quiet" id="privacy"></p>`;
   if (s.failed) unnoticed(s.failed, () => signIn(said, code)); else notice(s);
   document.getElementById("in").onsubmit = async e => {
@@ -912,7 +913,10 @@ async function trips() {
   const order = list.map((t, i) => i).sort((a, b) => began[b].localeCompare(began[a]));
   let year = "";
   const JOIN = say("加入旅行", "Join a trip");
-  view.innerHTML = `<h1>${say("旅行", "Trips")}</h1><p class="quiet">${say("梧桐记会把每天的照片做成封面、组图和视频，选一组即可分享。", "Sycamo turns each day’s photos into covers, a carousel and a movie. Choose one to share.")}</p>
+  const years = [...new Set(began.filter(Boolean).map(d => d.slice(0, 4)))].sort();
+  const intro = list.length > 1 ? [say(`${list.length} 趟旅行`, many(list.length, "trip")), years.length > 1 ? years[0] + "–" + years.at(-1) : years[0]].filter(Boolean).join(" · ")
+    : say("梧桐记会把每天的照片做成封面、组图和视频，选一组即可分享。", "Sycamo turns each day’s photos into covers, a carousel and a movie. Choose one to share.");
+  view.innerHTML = `<h1>${say("旅行", "Trips")}</h1><p class="quiet">${esc(intro)}</p>
     ${accounts() ? `<div class="row"><button type="button" class="small light" data-sheet="joinsheet">${JOIN}</button></div>` : ""}
     <p class="quiet" id="unknown" hidden></p>
     <div class="cards spaced trips">${order.map((i, k) => {
@@ -1935,7 +1939,7 @@ async function day(name, date) {
     [...$("dots").children].forEach((d, k) => d.classList.toggle("on", k === i));
     $("counter").textContent = total ? `${Math.min(i + 1, total)} / ${total}` : "";
   };
-  const go = i => strip.scrollTo({left: i * strip.clientWidth, behavior: "smooth"});
+  const go = i => strip.scrollTo({left: i * strip.clientWidth, behavior: still() ? "auto" : "smooth"});
   function paintStage(keep) {
     const list = slides(), i = keep ? Math.min(at(), list.length - 1) : 0;
     strip.innerHTML = list.map((f, k) => `<figure class="slide"><img src="${esc(full(f))}" alt="" loading="${k < 2 ? "eager" : "lazy"}" decoding="async"${k ? "" : ` data-head data-fly="day:${date}"`}></figure>`).join("");
@@ -2638,25 +2642,31 @@ async function day(name, date) {
 
 // A day made again has new moments, so a link to a moment it no longer holds opens the day.
 const downTo = (name, date) => { history.replaceState(null, "", `#/day/${name}/${date}`); return day(name, date); };
-const whyOf = (read, n) => { const p = read.picks.get(n), q = read.passed.get(n); return p ? RULES[p.rule] || p.rule : q ? REASONS[q.reason] || q.reason : ""; };
+const whyOf = (read, n) => { const q = read.passed.get(n); return q ? REASONS[q.reason] || q.reason : ""; };
 const near = n => say(`${n} 张相近`, many(n, "similar photo"));
+const photoPosition = (i, total) => say(`第 ${i + 1} 张，共 ${total} 张`, `Photo ${i + 1} of ${total}`);
 
 async function moment(name, date, id) {
+  const round = paging;
   const t = await api("trips/" + name), can = t.role !== "viewer";
+  if (round !== paging) return;
   if (!t.days[date] || t.withheld) return downTo(name, date);
   const record = await api(`trips/${name}/days/${date}/day.private.json`), read = readDay(name, date, record), m = read.moments.find(x => x.id === id);
+  if (round !== paging) return;
   if (!m) return downTo(name, date);
   const list = read.photos(m), chosen = list.filter(n => read.picks.has(n)), under = n => list.filter(k => !read.picks.has(k) && (read.passed.get(k) || {}).like === n);
   const folded = new Set(chosen.flatMap(under)), others = list.filter(k => !read.picks.has(k) && !folded.has(k)), top = read.top(m), k = (m.photographs || []).length;
-  const item = n => `<figure class="item"><a href="${photoHref(name, date, m, n)}"><img src="${esc(read.picture(n))}" alt="" loading="lazy" data-fly="photo:${n}"></a>
-    <figcaption>${esc([read.when(n), whyOf(read, n)].filter(Boolean).join(" · "))}</figcaption>${under(n).length && read.picks.has(n) ? `<details><summary>${esc(near(under(n).length))}</summary><div class="dups">${under(n).map(j =>
-      `<a href="${photoHref(name, date, m, j)}"><img src="${esc(read.picture(j))}" alt="" loading="lazy" data-fly="photo:${j}"></a>`).join("")}</div></details>` : ""}</figure>`;
+  const tile = n => `<a href="${photoHref(name, date, m, n)}" aria-label="${photoPosition(list.indexOf(n), list.length)}"><img src="${esc(read.picture(n))}" alt="" loading="lazy" data-fly="photo:${n}"></a>`;
+  const item = n => `<figure class="item">${tile(n)}
+    <figcaption>${esc([read.when(n), whyOf(read, n)].filter(Boolean).join(" · "))}</figcaption>${under(n).length && read.picks.has(n) ? `<details><summary>${esc(near(under(n).length))}</summary><div class="dups">${under(n).map(tile).join("")}</div></details>` : ""}</figure>`;
   const span = [m.start, m.end].filter(Boolean).map(x => x.slice(11, 16)).filter((x, i, all) => all.indexOf(x) === i).join("–");
+  const totals = `<span>${esc(say(`${k} 张照片`, many(k, "photo")))}</span><span>${esc(say(`${chosen.length} 张精选`, many(chosen.length, "pick")))}</span>`;
+  const breakdown = [folded.size && near(folded.size), others.length && say(`${others.length} 张未入选`, `${others.length} not picked`),
+    m.set_aside && say(`${m.set_aside} 张暂未展示`, `${m.set_aside} not shown`)].filter(Boolean).map(s => `<span>${esc(s)}</span>`).join("");
   view.innerHTML = `<div class="lede">${top != null ? `<img class="cover" src="${esc(read.picture(top))}" alt="" data-head data-fly="moment:${esc(m.id)}">` : ""}<div class="meta">
       <p class="eyebrow">${esc([dated(date), span].filter(Boolean).join(" · "))}</p><h1>${esc(read.title(m))}</h1>
-      <div class="work"><span>${esc(say(`${k} 张照片`, many(k, "photo")))}</span><span>${esc(say(`${chosen.length} 张精选`, many(chosen.length, "pick")))}</span>${folded.size
-        ? `<span>${esc(near(folded.size))}</span>` : ""}${others.length ? `<span>${esc(say(`${others.length} 张未入选`, `${others.length} not picked`))}</span>` : ""}${m.set_aside
-        ? `<span>${esc(say(`${m.set_aside} 张已搁置`, `${m.set_aside} set aside`))}</span>` : ""}</div></div></div>
+      ${breakdown ? `<details class="work"><summary>${totals}</summary><div class="breakdown">${breakdown}</div></details>`
+        : `<div class="work"><div class="totals">${totals}</div></div>`}</div></div>
     <div class="gallery">${chosen.map(item).join("")}</div>
     ${others.length ? `<section class="leftout"><h2>${say("未入选", "Not picked")}</h2><div class="gallery">${others.map(item).join("")}</div></section>` : ""}
     ${sheet("waysheet", UNDERWAY, underway(name, t, accounts() ? null : d => d))}${settings()}`;
@@ -2667,22 +2677,57 @@ async function moment(name, date, id) {
 }
 
 async function photo(name, date, id, num) {
+  const round = paging;
   const t = await api("trips/" + name);
+  if (round !== paging) return;
   if (!t.days[date] || t.withheld) return downTo(name, date);
   const [record, people] = await Promise.all([api(`trips/${name}/days/${date}/day.private.json`), accounts() ? api(`trips/${name}/people`).catch(() => []) : []]);
+  if (round !== paging) return;
   const read = readDay(name, date, record), m = read.moments.find(x => x.id === id);
   if (!m) return downTo(name, date);
   const list = read.photos(m), n = Number(num), i = list.indexOf(n);
   if (i < 0) { history.replaceState(null, "", momentHref(name, date, m)); return moment(name, date, id); }
   const names = Object.fromEntries(people.map(p => [p.person, p.name])), roll = (read.picks.get(n) || read.passed.get(n) || {}).roll;
+  const contributor = accounts() && roll?.[8] === "." ? names[roll.slice(0, 8)] || "" : "";
   const step = (j, way, label, mark) => (list[j] != null ? `<a class="button light small" data-step="${way}" href="${photoHref(name, date, m, list[j])}" aria-label="${label}">${mark}</a>`
     : `<span class="button light small off" aria-hidden="true">${mark}</span>`);
-  view.innerHTML = `<div class="viewer"><img class="big" src="${esc(read.picture(n))}" alt="" data-head data-fly="photo:${n}">
-      <p class="by">${esc([read.when(n), roll ? rolled(roll, names) : "", whyOf(read, n)].filter(Boolean).join(" · "))}</p>
-      <div class="row">${step(i - 1, "prev", say("上一张照片", "Previous photo"), "‹")}<span class="counter">${i + 1} / ${list.length}</span>${step(i + 1, "next", say("下一张照片", "Next photo"), "›")}</div></div>
-    <nav class="thumbs" aria-label="${say("这个时刻的照片", "Photos of this moment")}">${list.map(j => `<a href="${photoHref(name, date, m, j)}" aria-current="${j === n}"><img src="${esc(read.picture(j))}" alt="" loading="lazy"></a>`).join("")}</nav>
+  const position = k => photoPosition(k, list.length);
+  const frame = new Image();
+  frame.className = "big";
+  frame.alt = position(i);
+  frame.dataset.head = "";
+  frame.dataset.fly = "photo:" + n;
+  frame.src = read.picture(n);
+  // Keep the current frame in place until the next one is ready, including on a slow phone connection.
+  const previous = view.querySelector(".viewer [data-head]");
+  if ((previous || level.level === "moment") && frame.decode) await frame.decode().catch(() => {});
+  if (round !== paging) return;
+  const focus = document.activeElement?.dataset.step;
+  view.innerHTML = `<div class="viewer"><div class="photo-frame"></div>
+      <p class="by">${esc([read.when(n), contributor, whyOf(read, n)].filter(Boolean).join(" · "))}</p>
+      <div class="row">${step(i - 1, "prev", say("上一张照片", "Previous photo"), "‹")}<span class="counter" role="status">${i + 1} / ${list.length}</span>${step(i + 1, "next", say("下一张照片", "Next photo"), "›")}</div></div>
+    <nav class="thumbs" aria-label="${say("这个时刻的照片", "Photos of this moment")}">${list.map((j, k) => `<a href="${photoHref(name, date, m, j)}" aria-label="${position(k)}" aria-current="${j === n}"><img src="${esc(read.picture(j))}" alt="" loading="lazy"></a>`).join("")}</nav>
     ${settings()}`;
   canvas({level: "photo", up: [momentHref(name, date, m), `‹ ${esc(read.title(m))}`]});
+  const holder = view.querySelector(".photo-frame"), strip = view.querySelector(".thumbs"), active = strip.children[i];
+  holder.append(frame);
+  if (previous && !still()) {
+    previous.removeAttribute("data-head");
+    previous.removeAttribute("data-fly");
+    previous.alt = "";
+    holder.prepend(previous);
+    previous.animate([{opacity: 1}, {opacity: 0}], {duration: 160, fill: "forwards"}).onfinish = () => previous.remove();
+    frame.animate([{opacity: 0}, {opacity: 1}], {duration: 160});
+  }
+  strip.scrollLeft = active.getBoundingClientRect().left - strip.getBoundingClientRect().left + (active.offsetWidth - strip.clientWidth) / 2;
+  if (focus) (view.querySelector(`[data-step="${focus}"]`) || active).focus({preventScroll: true});
+  let start;
+  holder.addEventListener("touchstart", e => { start = e.touches.length === 1 ? e.touches[0] : null; }, {passive: true});
+  holder.addEventListener("touchend", e => {
+    if (!start || e.touches.length || start.clientX < 24 || start.clientX > innerWidth - 24) return;
+    const end = e.changedTouches[0], dx = end.clientX - start.clientX, dy = end.clientY - start.clientY;
+    if (Math.abs(dx) > Math.max(45, Math.abs(dy) * 1.7)) view.querySelector(`[data-step="${dx < 0 ? "next" : "prev"}"]`)?.click();
+  }, {passive: true});
   settle();
 }
 
@@ -2711,26 +2756,26 @@ async function account(box) {
   const titles = Object.fromEntries(list.map(t => [t.trip, t.title])), ours = list.filter(t => t.role !== "viewer");
   const always = () => me.faces ? say("取消对所有旅行的统一授权", "Stop agreeing for every trip") : say("对我参加的所有旅行统一授权", "Agree for every trip I’m in");
   box.innerHTML = `<p class="who">${esc(me.name)}</p>
-    <h2>${say("已登录的设备", "Signed-in devices")}</h2><table id="devices">${devices.map(d => `<tr><td>${KIND[d.kind] || esc(d.kind)}${d.this ? say("（当前设备）", " (this device)") : ""}</td>
+    <h2>${say("在其他设备上登录", "Sign in on another device")}</h2><p class="quiet">${say("配对码 10 分钟内有效，只能使用一次。",
+      "Each code works once and expires in 10 minutes.")}</p>
+    <div class="row" id="pairs"><button class="light" data-pair="browser">${say("获取其他浏览器的配对码", "Get a code for another browser")}</button><button class="light" data-pair="phone">${say("获取 iPhone 的配对码", "Get a code for iPhone")}</button></div>
+    <div id="paired" role="status"></div>
+    <details><summary>${say("已登录的设备", "Signed-in devices")} · ${devices.length}</summary><table id="devices">${devices.map(d => `<tr><td>${KIND[d.kind] || esc(d.kind)}${d.this ? say("（当前设备）", " (this device)") : ""}</td>
       <td>${d.added ? say(dateOf(d.added) + "登录", "Signed in " + dateOf(d.added)) : ""}${d.scope === "upload" ? `<br><small class="quiet">${say(`仅可向“${esc(titles[d.trip] || d.trip)}”上传原片，有效期至 ${dateOf(d.until)}${d.bytes ? `，已上传 ${sized(d.sent)}，最多 ${sized(d.bytes)}` : ""}`,
         `Can upload originals only to “${esc(titles[d.trip] || d.trip)}”, until ${dateOf(d.until)}.${d.bytes ? ` ${sized(d.sent)} of ${sized(d.bytes)} uploaded.` : ""}`)}</small>` : ""}</td>
-      <td><button class="small light" data-forget="${esc(d.name)}">${d.this ? say("退出登录", "Sign out") : say("移除", "Remove")}</button></td></tr>`).join("")}</table>
-    <h2>${say("在其他设备上登录", "Sign in on another device")}</h2><p class="quiet">${say("在另一台设备上打开梧桐记，输入这里生成的配对码即可登录。iPhone 也可以直接用相机扫描二维码。配对码在 10 分钟内有效，只能使用一次。",
-      "Open Sycamo on the other device and enter the pairing code shown here. On iPhone, you can scan its QR code with the Camera instead. The code works once and expires in 10 minutes.")}</p>
-    <div class="row" id="pairs"><button class="light" data-pair="browser">${say("获取其他浏览器的配对码", "Get a code for another browser")}</button><button class="light" data-pair="phone">${say("获取 iPhone 的配对码", "Get a code for iPhone")}</button></div>
-    <div id="paired"></div>
-    ${ours.length ? `<h2>${say("AI 助手上传码", "AI assistant upload code")}</h2><p class="quiet">${say("使用这个码，AI 助手或电脑上的 <code>sycamo upload</code> 只能向指定旅行上传原片，无法查看其他内容。到期或达到上传上限后，权限自动失效。",
+      <td><button class="small light" data-forget="${esc(d.name)}">${d.this ? say("退出登录", "Sign out") : say("移除", "Remove")}</button></td></tr>`).join("")}</table></details>
+    ${ours.length ? `<details><summary>${say("AI 助手上传码", "AI assistant upload code")}</summary><p class="quiet">${say("使用这个码，AI 助手或电脑上的 <code>sycamo upload</code> 只能向指定旅行上传原片，无法查看其他内容。到期或达到上传上限后，权限自动失效。",
         "This code lets an AI assistant or <code>sycamo upload</code> on a computer upload originals to one trip. It gives no other access. Uploads stop when access expires or the upload limit is reached.")}</p>
       <form class="box" id="agent"><label>${say("选择旅行", "Upload to")}</label><select name="trip">${ours.map(t => `<option value="${esc(t.trip)}">${esc(t.title)}</option>`).join("")}</select>
         <div class="row numbers"><label>${say("有效期（天）", "Access duration (days)")}</label><input name="days" type="number" min="1" max="30" value="7">
           <label>${say("上传上限（GB，选填）", "Upload limit in GB (optional)")}</label><input name="gb" type="number" min="0.1" step="0.1"></div>
-        <div class="row"><button>${say("生成上传码", "Generate upload code")}</button></div><div id="agentcode"></div></form>` : ""}
-    <h2>${say("人脸识别", "Face recognition")}</h2><p class="quiet">${say("每趟旅行都要全员同意，才会开启人脸识别。在这里同意，适用于你参加的所有旅行，你仍可以在任意一趟旅行中单独撤回。梧桐记只在每趟旅行内比对人脸，不跨旅行比对，也不与任何外部资料比对，只认出有人标记过的成员，也不会为旅行以外的任何人标注姓名。",
+        <div class="row"><button>${say("生成上传码", "Generate upload code")}</button></div><div id="agentcode" role="status"></div></form></details>` : ""}
+    <details><summary>${say("人脸识别", "Face recognition")}</summary><p class="quiet">${say("每趟旅行都要全员同意，才会开启人脸识别。在这里同意，适用于你参加的所有旅行，你仍可以在任意一趟旅行中单独撤回。梧桐记只在每趟旅行内比对人脸，不跨旅行比对，也不与任何外部资料比对，只认出有人标记过的成员，也不会为旅行以外的任何人标注姓名。",
       "Face recognition is on in a trip only while everyone in it agrees. Agreeing here counts for every trip you’re in, and you can still withdraw in any one trip. Sycamo compares faces only within each trip, never across trips or with anything outside them, names only the members someone has marked and never names anyone outside the trip.")}</p>
-    <div class="row"><button class="light" id="always">${always()}</button></div>
-    <h2>${say("删除账号", "Delete account")}</h2><p class="quiet">${say("删除账号后，你创建的旅行会被永久删除。你将退出其他所有旅行，上传到其中的原片也会撤回。此操作无法撤销。",
+    <div class="row"><button class="light" id="always">${always()}</button></div></details>
+    <details><summary>${say("删除账号", "Delete account")}</summary><p class="quiet">${say("删除账号后，你创建的旅行会被永久删除。你将退出其他所有旅行，上传到其中的原片也会撤回。此操作无法撤销。",
       "Deleting your account permanently deletes the trips you created. You’ll leave all other trips and your uploads to them will be withdrawn. This can’t be undone.")}</p>
-    <div class="row"><button id="forsake" class="light danger">${say("删除我的账号", "Delete my account")}</button></div>`;
+    <div class="row"><button id="forsake" class="light danger">${say("删除我的账号", "Delete my account")}</button></div></details>`;
   const $ = id => document.getElementById(id);
   // A code to type on the device to be let in, in two groups of five.
   const shown = (code, line) => `<p class="code">${code.slice(0, 5)} ${code.slice(5)}</p><p class="quiet">${line}</p>`;
@@ -2791,7 +2836,7 @@ async function account(box) {
   };
 }
 
-let opened = "";
+let opened = null;
 // What keeps the studio's words typed and not saved under the day when it is drawn again in place, as when the day is
 // made again, and whether it kept any, which the day then says.
 let keepWords = null, carried = false;
@@ -2800,21 +2845,27 @@ const KEPT = new Set(["settingssheet", "privacysheet", "people", "waysheet"]);
 async function route() {
   clearTimeout(ticking);
   tracking++;
-  paging++;
+  const round = ++paging;
   heard();
   carried = Boolean(keepWords && location.hash === opened && keepWords());
   keepWords = null;
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
-  const same = location.hash === opened, first = !opened, before = level.level;
+  const same = location.hash === opened, first = opened === null, before = level.level;
   const keep = same ? [...document.querySelectorAll("dialog.sheet[open]")].map(b => b.id).filter(id => KEPT.has(id)) : [];
-  const flight = same || first ? (tapped = null) : takeoff();
+  for (const old of document.querySelectorAll(".flight")) for (const animation of old.getAnimations()) animation.cancel();
+  const backToMoment = before === "photo" && parts[3] === "m" && parts[4] && !parts[5] ? view.querySelector(".viewer [data-head]")?.dataset.fly : null;
+  const stepping = before === "photo" && parts[3] === "m" && parts[5];
+  const flight = same || first || stepping ? (tapped = null) : takeoff();
   try {
     if (parts[0] === "join") return await join(parts[1]);
     if (parts[0] === "pair") return await signIn("", parts[1] || "");
-    me = await api("me");
+    const person = await api("me");
+    if (round !== paging) return;
+    me = person;
     // A device that waits on its request to join a trip may only learn how the request stands.
     if (me.request && location.hash !== "#/wait/" + me.request) history.replaceState(null, "", "#/wait/" + me.request);
-    document.getElementById("who").innerHTML = me.person ? `<a href="#/me">${esc(me.name)}</a>` : me.request ? "" : esc(me.device);
+    document.getElementById("who").innerHTML = me.person ? `<a href="#/me" title="${SETTINGS}" aria-label="${esc(me.name)} · ${SETTINGS}" aria-haspopup="dialog"><span>${esc(me.name)}</span>
+      <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 6h3m6 0h7M2 14h7m6 0h3"/><circle cx="8" cy="6" r="3"/><circle cx="12" cy="14" r="3"/></svg></a>` : me.request ? "" : esc(me.device);
     const [at, name, date, under, id, num] = parts;
     if (me.request) pending(me.request);
     else if (at === "wait" && name && accounts()) pending(name);
@@ -2824,26 +2875,34 @@ async function route() {
     else if (at === "day" && name && date) await day(name, date);
     else if (at === "me" && accounts()) { await trips(); keep.push("settingssheet"); }
     else await trips();
+    if (round !== paging) return;
     // A page drawn again in place, as when a day is made, keeps where it was read.
     if (location.hash !== opened) { scrollTo(0, 0); journal.scrollTop = 0; }
+    if (backToMoment && level.level === "moment") {
+      const image = view.querySelector(`.gallery [data-fly="${backToMoment}"]`), stack = image?.closest("details");
+      if (stack) stack.open = true;
+      if (image) {
+        const r = image.getBoundingClientRect();
+        if (r.top < topbar.offsetHeight || r.bottom > innerHeight - dock.offsetHeight) image.scrollIntoView({block: "center"});
+        image.closest("a").focus({preventScroll: true});
+      }
+    }
     opened = location.hash;
     for (const box of keep.map(byId)) rise(box, null, same);
     const asked = wanted && byId(wanted);
     wanted = null;
     if (asked) rise(asked);
     if (flight && level.level !== before) land(flight);
-    if (!same && !first) unfold();
+    if (!same && !first && !stepping) unfold();
   } catch (err) {
     // What could not be opened is said with a way to load it again.
-    if (err.message !== SIGNED_OUT) {
+    if (round === paging && err.message !== SIGNED_OUT) {
       canvas({level: "gate", up: parts.length ? ["#/", UP_TRIPS] : null});
       view.innerHTML = `<p class="quiet" id="failed"></p>`;
       unread(document.getElementById("failed"), err.status === 410 ? say("部分照片已不再对全员可见，正在重新生成不含这些照片的当天作品。请稍后再打开。",
         "Some photos are no longer shared with everyone, and this day’s highlights are being made again without them. Try again shortly.")
         : say(`出错了。${why(err)}。`, `Something went wrong. ${why(err)}`), () => route());
     }
-  } finally {
-    if (flight && !flight.done) flight.ghost.remove();
   }
 }
 window.addEventListener("hashchange", route);
