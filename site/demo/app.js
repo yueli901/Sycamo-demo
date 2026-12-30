@@ -602,8 +602,9 @@ const unnoticed = (err, again) => unread(document.getElementById("privacy"), say
 
 // Signing in, by a pairing code that another device of the person made, by a device's token, or by an invite link or a
 // trip's join code given here. A household's service lets a device in by the token its command line gives, and one
-// with accounts by an invite or a pairing code, and its command line gives no token.
-async function signIn(said = "") {
+// with accounts by an invite or a pairing code, and its command line gives no token. A pairing link opened in a
+// browser fills its code in, and signs in only when asked, as the code may be meant for an iPhone that lacks the app.
+async function signIn(said = "", code = "") {
   me = null;
   document.getElementById("who").textContent = "";
   const s = await service().catch(failed => ({failed}));
@@ -613,9 +614,11 @@ async function signIn(said = "") {
         "If you host Sycamo yourself, run <code>sycamo serve FOLDER --add-device NAME</code> on your server and enter the device token here. You’ll stay signed in on this device.")
       : say("加入旅行时，可以打开邀请链接、扫描二维码，或在这里输入发起人提供的六位加入码。已有账号？在已登录的浏览器里点右上角的名字，获取配对码并填在这里。这台设备会保持登录。",
         "To join a trip, open the invitation link, scan the QR code or enter the six-digit code from the trip owner. Already have an account? In a browser where you’re signed in, select your name in the top right and get a pairing code. Enter it here to stay signed in on this device.")}</p>
-    <form class="box" id="in"><label>${s.accounts === false ? say("配对码或设备令牌", "Pairing code or device token") : say("配对码、加入码或设备令牌", "Pairing code, join code or device token")}</label><input id="token" autocomplete="off" autocapitalize="characters" spellcheck="false">
+    ${code ? `<p class="quiet">${say("配对码已填好。点“登录”即可在这个浏览器中登录。要登录 iPhone 上的梧桐记 App，请在装有 App 的 iPhone 上用相机扫描配对二维码。",
+      "The pairing code is filled in. Select Sign in to sign in on this browser. To sign in to the Sycamo app instead, scan the pairing QR code with the Camera on an iPhone that has the app.")}</p>` : ""}
+    <form class="box" id="in"><label>${s.accounts === false ? say("配对码或设备令牌", "Pairing code or device token") : say("配对码、加入码或设备令牌", "Pairing code, join code or device token")}</label><input id="token" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${esc(code)}">
       <div class="row"><button>${say("登录", "Sign in")}</button></div><p id="msg" class="quiet">${esc(said)}</p></form><p class="quiet" id="privacy"></p>`;
-  if (s.failed) unnoticed(s.failed, () => signIn(said)); else notice(s);
+  if (s.failed) unnoticed(s.failed, () => signIn(said, code)); else notice(s);
   document.getElementById("in").onsubmit = async e => {
     e.preventDefault();
     const given = document.getElementById("token").value.trim(), msg = document.getElementById("msg");
@@ -628,7 +631,10 @@ async function signIn(said = "") {
       // A code made for a phone or a computer gives its token rather than a cookie, which signs this browser in all the same.
       const made = paired && r.ok ? await r.json() : null;
       if (made && made.token) r = await enter("session", {token: made.token});
-      if (r.ok) return route();
+      if (r.ok) {
+        if (location.hash.startsWith("#/pair/")) history.replaceState(null, "", "#/");
+        return route();
+      }
       msg.textContent = r.status === 429 ? say("尝试次数过多，请 10 分钟后再试", "Too many attempts. Try again in 10 minutes.")
         : paired ? say("配对码有误或已过期，有效期为 10 分钟", "The pairing code is incorrect or has expired. Codes are valid for 10 minutes.")
         : r.status === 401 ? say("设备令牌有误", "Invalid device token.") : say(`登录失败（${r.status}）`, `Couldn’t sign in (${r.status}).`);
@@ -1097,8 +1103,8 @@ const family = name => {
 };
 // What a trip says while an original withdrawn from it may still show in what it made, until a prepare ends well.
 const held = t => !t.withheld || !t.prepared ? "" : t.preparing
-  ? say("有原片被撤回，正在重新整理剩余照片。整理完成后即可查看每日作品和纪念册。",
-    "An original was withdrawn, and the remaining photos are being sorted again. The daily highlights and the book open again once that’s done.")
+  ? say("有原片被撤回，正在重新整理剩余照片。整理完成后，每日作品会重新生成。之前做好的纪念册会删除，发起人可以重新制作。",
+    "An original was withdrawn, and the remaining photos are being sorted again. Once that’s done, the daily highlights are made again. The book made before is deleted, and the trip owner can make it again.")
   : say("有原片被撤回，照片需要重新整理。整理完成前，每日作品和纪念册暂不开放。",
     "An original was withdrawn, so the photos need sorting again. Until then, the daily highlights and the book stay closed.");
 // The language of the words a trip's pictures and book print beside its own: Chinese for a trip made before trips had one.
@@ -1109,7 +1115,7 @@ const BOOK = say({"album.pdf": "纪念册 PDF", "spreads.pdf": "跨页 PDF", "re
 const books = (name, t) => t.withheld ? "" : t.book.map(f => `<a href="${ROOT}trips/${esc(name)}/book/${f}" target="_blank">${BOOK[f]}</a>`).join(" · ");
 // A QR code of a text drawn as SVG, each row's runs of dark modules as rectangles of one path on its quiet zone, which
 // the pages' styles colour.
-const drawn = text => {
+const drawn = (text, label = say("邀请二维码", "Invitation QR code")) => {
   const rows = qr(text), n = rows.length;
   let d = "";
   rows.forEach((row, y) => {
@@ -1121,7 +1127,7 @@ const drawn = text => {
       x += w - 1;
     }
   });
-  return `<svg class="qr" viewBox="-4 -4 ${n + 8} ${n + 8}" role="img" aria-label="${say("邀请二维码", "Invitation QR code")}"><rect x="-4" y="-4" width="${n + 8}" height="${n + 8}" rx="2"/><path d="${d}"/></svg>`;
+  return `<svg class="qr" viewBox="-4 -4 ${n + 8} ${n + 8}" role="img" aria-label="${label}"><rect x="-4" y="-4" width="${n + 8}" height="${n + 8}" rx="2"/><path d="${d}"/></svg>`;
 };
 // The service gives a link at the address its settings name, which friends outside its private network reach.
 const linked = i => i.link || location.origin + location.pathname + "#/join/" + i.code;
@@ -1387,8 +1393,8 @@ async function trip(name) {
         return;
       }
       const button = e.target.closest("[data-sha]");
-      if (!button || !confirm(say(`撤回 ${button.dataset.names}？这会删除原片。用过这张照片的每日作品和纪念册将重新生成，不再包含这张照片。`,
-        `Withdraw ${button.dataset.names}? This deletes the original. Any highlights and books that used this photo will be made again without it.`))) return;
+      if (!button || !confirm(say(`撤回 ${button.dataset.names}？这会删除原片。每日作品将重新生成，不再包含这张照片。已做好的纪念册会删除，发起人可以重新制作。`,
+        `Withdraw ${button.dataset.names}? This deletes the original. The daily highlights will be made again without it. Any book already made is deleted, and the trip owner can make it again.`))) return;
       button.disabled = true;
       try {
         await post(`trips/${name}/files/${button.dataset.sha}/remove`);
@@ -1426,13 +1432,16 @@ async function trip(name) {
   }
   if (accounts()) {
     const fold = $("people"), round = paging, current = () => round === paging && fold.isConnected;
-    // The requests that wait, read again every few seconds while the fold is open, as people ask.
-    let polling, drawnAsks = askingTable(asked);
+    // The requests that wait and the people in the trip, read again every few seconds while the fold is open, as
+    // people ask and join.
+    let polling, drawnAsks = askingTable(asked), drawnFolk = folk();
     const asks = async () => {
-      const now = await api(`trips/${name}/requests`);
+      const [now, here] = await Promise.all([owns ? api(`trips/${name}/requests`) : asked, api(`trips/${name}/people`)]);
       if (!current()) return;
       asked = now;
+      people = here;
       if (askingTable(asked) !== drawnAsks) $("asking").innerHTML = drawnAsks = askingTable(asked);
+      if (folk() !== drawnFolk) $("folk").innerHTML = drawnFolk = folk();
       $("folks").textContent = folks();
     };
     const poll = () => {
@@ -1488,8 +1497,9 @@ async function trip(name) {
       if (left <= 0 && !fetching) code();
     };
     fold.addEventListener("sheet", () => {
-      if (!owns) return;
-      if (fold.open) { asks().catch(() => {}); poll(); } else { clearTimeout(polling); unshow(); }
+      if (!fold.open) { clearTimeout(polling); unshow(); return; }
+      asks().catch(() => {});
+      if (owns) poll();
     });
     fold.onclick = async e => {
       const out = e.target.closest("[data-out]"), back = e.target.closest("[data-uninvite]"), answer = e.target.closest("[data-answer]");
@@ -2261,8 +2271,8 @@ async function day(name, date) {
     const sha = photo(), first = originals.find(f => f.sha256 === sha);
     if (!mine(sha)) return;
     const parts = originals.filter(f => f.device === first.device && family(f.name) === family(first.name));
-    if (!confirm(say(`从这趟旅行中撤回这张照片（${parts.map(f => f.name).join("、")}）？这会删除原片，并重新生成当天作品和纪念册，不再包含这张照片。`,
-      `Withdraw this photo (${parts.map(f => f.name).join(", ")}) from the trip? This deletes the original. This day’s highlights and the book will be made again without it.`))) return;
+    if (!confirm(say(`从这趟旅行中撤回这张照片（${parts.map(f => f.name).join("、")}）？这会删除原片，并重新生成当天作品，不再包含这张照片。已做好的纪念册会删除，发起人可以重新制作。`,
+      `Withdraw this photo (${parts.map(f => f.name).join(", ")}) from the trip? This deletes the original. This day’s highlights will be made again without it. Any book already made is deleted, and the trip owner can make it again.`))) return;
     // The studio goes at once, since what it shows is withheld from the moment the photograph is withdrawn.
     view.innerHTML = `<p class="quiet">${say("正在撤回…", "Withdrawing…")}</p>`;
     await post(`trips/${name}/files/${sha}/remove`).catch(err => alert(say("撤回失败。", "Couldn’t withdraw the original. ") + why(err)));
@@ -2705,8 +2715,8 @@ async function account(box) {
       <td>${d.added ? say(dateOf(d.added) + "登录", "Signed in " + dateOf(d.added)) : ""}${d.scope === "upload" ? `<br><small class="quiet">${say(`仅可向“${esc(titles[d.trip] || d.trip)}”上传原片，有效期至 ${dateOf(d.until)}${d.bytes ? `，已上传 ${sized(d.sent)}，最多 ${sized(d.bytes)}` : ""}`,
         `Can upload originals only to “${esc(titles[d.trip] || d.trip)}”, until ${dateOf(d.until)}.${d.bytes ? ` ${sized(d.sent)} of ${sized(d.bytes)} uploaded.` : ""}`)}</small>` : ""}</td>
       <td><button class="small light" data-forget="${esc(d.name)}">${d.this ? say("退出登录", "Sign out") : say("移除", "Remove")}</button></td></tr>`).join("")}</table>
-    <h2>${say("在其他设备上登录", "Sign in on another device")}</h2><p class="quiet">${say("在另一台设备上打开梧桐记，输入这里生成的配对码即可登录。配对码在 10 分钟内有效，只能使用一次。",
-      "Open Sycamo on the other device and enter the pairing code shown here. The code works once and expires in 10 minutes.")}</p>
+    <h2>${say("在其他设备上登录", "Sign in on another device")}</h2><p class="quiet">${say("在另一台设备上打开梧桐记，输入这里生成的配对码即可登录。iPhone 也可以直接用相机扫描二维码。配对码在 10 分钟内有效，只能使用一次。",
+      "Open Sycamo on the other device and enter the pairing code shown here. On iPhone, you can scan its QR code with the Camera instead. The code works once and expires in 10 minutes.")}</p>
     <div class="row" id="pairs"><button class="light" data-pair="browser">${say("获取其他浏览器的配对码", "Get a code for another browser")}</button><button class="light" data-pair="phone">${say("获取 iPhone 的配对码", "Get a code for iPhone")}</button></div>
     <div id="paired"></div>
     ${ours.length ? `<h2>${say("AI 助手上传码", "AI assistant upload code")}</h2><p class="quiet">${say("使用这个码，AI 助手或电脑上的 <code>sycamo upload</code> 只能向指定旅行上传原片，无法查看其他内容。到期或达到上传上限后，权限自动失效。",
@@ -2738,8 +2748,12 @@ async function account(box) {
     if (!button) return;
     try {
       const made = await post("pairings", {kind: button.dataset.pair});
-      $("paired").innerHTML = shown(made.code, say(`请在 ${clock(made.until)} 前用此码登录${button.dataset.pair === "phone" ? " iPhone 上的梧桐记" : "另一个浏览器中的梧桐记"}。`,
-        `Before ${clock(made.until)}, enter this code when signing in to ${button.dataset.pair === "phone" ? "Sycamo on iPhone" : "Sycamo in your other browser"}.`));
+      // An iPhone's code comes with the QR code of its link, which the Camera opens in the app.
+      $("paired").innerHTML = button.dataset.pair === "phone"
+        ? `<div class="invite">${drawn(location.origin + location.pathname + "#/pair/" + made.code, say("iPhone 登录二维码", "QR code to sign in on iPhone"))}<div class="about">${shown(made.code,
+            say(`用 iPhone 相机扫描二维码，即可登录梧桐记 App，也可以在 App 里输入此码。请在 ${clock(made.until)} 前使用。`,
+              `Scan the QR code with the iPhone Camera to sign in to the Sycamo app, or enter the code in the app. Use it before ${clock(made.until)}.`))}</div></div>`
+        : shown(made.code, say(`请在 ${clock(made.until)} 前用此码登录另一个浏览器中的梧桐记。`, `Before ${clock(made.until)}, enter this code when signing in to Sycamo in your other browser.`));
     } catch (err) { $("paired").textContent = say("配对码生成失败。", "Couldn’t generate a pairing code. ") + why(err); }
   };
   if (ours.length) $("agent").onsubmit = async e => {
@@ -2796,6 +2810,7 @@ async function route() {
   const flight = same || first ? (tapped = null) : takeoff();
   try {
     if (parts[0] === "join") return await join(parts[1]);
+    if (parts[0] === "pair") return await signIn("", parts[1] || "");
     me = await api("me");
     // A device that waits on its request to join a trip may only learn how the request stands.
     if (me.request && location.hash !== "#/wait/" + me.request) history.replaceState(null, "", "#/wait/" + me.request);

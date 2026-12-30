@@ -498,6 +498,7 @@ p.centred { text-align: center; }
 .invite .about { flex: 1 1 260px; min-width: 0; }
 .invite .about p { margin: 0; }
 .invite .row { margin: 10px 0 0; }
+.invite .about .code { margin: 0 0 6px; }
 /* A QR code stays dark on light in either scheme, as cameras read it. */
 .qr { display: block; flex: 0 0 auto; width: 176px; height: 176px; }
 .qr rect { fill: #fffbf5; }
