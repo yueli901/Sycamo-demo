@@ -252,6 +252,23 @@ html:not([lang="en"]) .lede .eyebrow { letter-spacing: .05em; }
 .trips > .card:first-child b { font-size: 24px; }
 .trips .year { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; margin: 10px 0 -8px; font: 600 13px/1 var(--sans); letter-spacing: .06em; color: var(--soft); }
 .trips .year::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.record-nav, .record-day .row { justify-content: space-between; }
+.record-day { margin-top: 26px; }
+.record-day h2 { margin: 0; }
+.record-day h2 small { color: var(--soft); }
+.record-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(132px, 100%), 1fr));
+  gap: 16px 8px; list-style: none; padding: 0; margin: 0; }
+.record-grid li { min-width: 0; overflow-wrap: anywhere; }
+.record-grid img, .record-grid .entry { display: block; aspect-ratio: 1; width: 100%; object-fit: contain;
+  border-radius: 10px; background: var(--paper-2); }
+.record-grid .entry { padding: 12px; font: 16px/1.5 var(--serif); background: var(--card); }
+.record-grid .entry b { display: block; color: var(--rust); font: 600 13px var(--sans); }
+.record-grid .entry p { margin: 8px 0 0; white-space: pre-wrap; }
+.voice-note { display: flex; align-items: center; gap: 7px; color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
+.voice-note span { flex: 0 0 44px; display: flex; align-items: center; padding: 9px 12px; border-radius: 14px 14px 14px 4px;
+  background: var(--tint); color: var(--accent); }
+.voice-note time { min-width: 6ch; }
+.record-grid small { display: block; margin-top: 5px; font-size: 12px; color: var(--soft); font-variant-numeric: tabular-nums; }
 #days .cards { grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); }
 #days .card .picture { aspect-ratio: 4 / 3; }
 
@@ -295,7 +312,7 @@ html:not([lang="en"]) .lede .eyebrow { letter-spacing: .05em; }
 .viewer { margin: 18px 0 0; }
 .viewer .photo-frame { position: relative; display: flex; justify-content: center; align-items: center; height: max(200px, 100vh - var(--bar) - 230px);
   height: max(200px, 100svh - var(--bar) - 230px); touch-action: pan-y pinch-zoom; }
-.viewer .big { display: block; flex: none; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 10px; }
+.viewer .big { position: relative; display: block; flex: none; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 10px; }
 .viewer .big:not([data-head]) { position: absolute; pointer-events: none; }
 .viewer .by { margin: 12px 2px 0; min-height: 1.55em; text-align: center; color: var(--soft); font-size: 14px; }
 .viewer .row { justify-content: space-between; }
@@ -308,6 +325,9 @@ html:not([lang="en"]) .lede .eyebrow { letter-spacing: .05em; }
 .thumbs a:last-child { margin-right: auto; }
 .thumbs img { display: block; width: 52px; height: 52px; border-radius: 5px; object-fit: cover; opacity: .55; background: var(--line); }
 .thumbs a[aria-current="true"] img { opacity: 1; outline: 2px solid var(--ink); outline-offset: 2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .thumbs img { transition: opacity .18s ease-out; }
+}
 
 .studio { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: 56px; align-items: start; margin-top: 14px; }
 .stage { position: sticky; top: calc(var(--bar) + 18px); }
@@ -431,7 +451,7 @@ form.box { background: var(--card); border-radius: 18px; padding: 18px; max-widt
 @keyframes breathe { 50% { opacity: .5; } }
 .start p { max-width: 420px; margin: 10px auto 22px; }
 
-.flight { position: fixed; left: 0; top: 0; z-index: 70; margin: 0; object-fit: cover; pointer-events: none; transform-origin: 0 0; box-shadow: 0 10px 30px rgba(0, 0, 0, .2); }
+.flight { position: fixed; left: 0; top: 0; z-index: 70; margin: 0; pointer-events: none; transform-origin: 0 0; }
 
 /* The studio follows the journal's width, not the window's, as the atlas takes part of a wide one. */
 @container journal (max-width: 900px) {

@@ -106,8 +106,14 @@ const plain = text => {
   if (/^\d+$/.test(said)) return `The service answered with code ${said}.`;
   return said.charAt(0).toUpperCase() + said.slice(1) + (/[.!?…]$/.test(said) ? "" : ".");
 };
+// What the service says at a limit of a person or of the service, a word rather than a sentence, in the pages' language.
+const LIMITED = say({"storage-full": "你的存储空间已用完。", "too-many-jobs": "今天可以发起的生成任务已用完，请明天再试。",
+  "too-many-posts": "今天发送文字的次数已用完，请明天再试。", busy: "服务器正忙，请几分钟后再试。"},
+  {"storage-full": "You’ve used all the storage your account has.", "too-many-jobs": "You’ve reached today’s limit for creating highlights, movies and books. Try again tomorrow.",
+    "too-many-posts": "You’ve reached today’s limit for sending text. Try again tomorrow.", busy: "The service is busy. Try again in a few minutes."});
+const limited = text => (Object.hasOwn(LIMITED, String(text)) ? LIMITED[text] : null);
 // Why something failed, as the service or the browser said it.
-const why = err => (EN ? plain(err.message) : err.message);
+const why = err => limited(err.message) || (EN ? plain(err.message) : err.message);
 // Why a call to the service failed: as the service said, or that the connection dropped when no answer came.
 const DROPPED = say("网络连接已断开", "Connection lost.");
 const cause = err => (err.status ? why(err) : DROPPED);
@@ -383,6 +389,7 @@ function chart(spec, again) {
   spec.pins.forEach((p, i) => {
     p.el = pinsBox.children[i];
     p.el.style.setProperty("--z", spec.pins.length - i);
+    if (p.open) p.el.onclick = e => { e.preventDefault(); p.open(); };
     const lab = p.el.querySelector(".lab");
     [p.lw, p.lh] = [lab.offsetWidth, lab.offsetHeight];
   });
@@ -393,8 +400,8 @@ function chart(spec, again) {
   readWorld().catch(() => {});
   glide(aim(spec.pins.map(p => p.u), spec.least), again);
   if (!again && !still()) {
-    spec.pins.forEach((p, i) => [...p.el.children].forEach(part => part.animate([{scale: ".4", opacity: 0}, {scale: "1", opacity: 1}],
-      {duration: D * .8, delay: 120 + i * 38, easing: EASE, fill: "backwards"})));
+    spec.pins.forEach((p, i) => [...p.el.children].forEach(part => part.animate([{scale: ".9", opacity: 0}, {}],
+      {duration: 260, delay: Math.min(i, 6) * 20, easing: EASE, fill: "backwards"})));
   }
 }
 farBox.onclick = e => { const chip = e.target.closest("[data-far]"); if (chip && shown && shown.onfar) shown.onfar(shown.far[+chip.dataset.far]); };
@@ -504,7 +511,7 @@ addEventListener("keydown", e => {
 });
 
 // The hash change that opens a level does not say what was tapped, so the click before it is kept.
-let tapped = null;
+let tapped = null, finishFlight;
 document.addEventListener("click", e => { tapped = e.target.closest("a, button"); }, true);
 function takeoff() {
   const from = tapped;
@@ -514,30 +521,67 @@ function takeoff() {
   const img = down || [...view.querySelectorAll("img[data-head]")].find(i => i.getClientRects().length);
   if (!img || !img.complete || !img.naturalWidth) return null;
   const r = img.getBoundingClientRect();
-  if (r.width < 8 || r.bottom < 0 || r.top > innerHeight) return null;
-  const ghost = Object.assign(document.createElement("img"), {className: "flight", src: img.currentSrc || img.src, alt: ""});
-  Object.assign(ghost.style, {width: r.width + "px", height: r.height + "px", transform: `translate(${r.left}px, ${r.top}px)`, borderRadius: getComputedStyle(img).borderRadius});
-  return {ghost, r, key: img.dataset.fly, down: Boolean(down)};
+  if (r.width < 8 || r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) return null;
+  const style = getComputedStyle(img);
+  return {img, r, radius: style.borderTopLeftRadius, fit: style.objectFit, key: img.dataset.fly, down: Boolean(down)};
 }
 function land(f) {
-  if (!f) return;
-  const seen = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
-  const to = f.down ? [...view.querySelectorAll("[data-head]")].find(seen) : [...document.querySelectorAll("img[data-fly]")].find(i => i.dataset.fly === f.key && seen(i));
+  if (!f || still()) return;
+  const seen = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
+  const to = [...view.querySelectorAll(f.down ? "img[data-head]" : "img[data-fly]")].find(i => i.dataset.fly === f.key && seen(i));
   if (!to) return;
-  const r = to.getBoundingClientRect();
-  document.body.append(f.ghost);
-  to.style.visibility = "hidden";
-  const motion = f.ghost.animate([{width: f.r.width + "px", height: f.r.height + "px", transform: `translate(${f.r.left}px, ${f.r.top}px)`},
-    {width: r.width + "px", height: r.height + "px", transform: `translate(${r.left}px, ${r.top}px)`, borderRadius: getComputedStyle(to).borderRadius}],
-  {duration: D, easing: EASE, fill: "forwards"});
-  motion.onfinish = motion.oncancel = () => { to.style.visibility = ""; f.ghost.remove(); };
+  // Use the decoded print from the outgoing page. A map pin can still belong to the live atlas.
+  const ghost = f.img.isConnected ? f.img.cloneNode() : f.img;
+  const w = f.img.naturalWidth, h = f.img.naturalHeight;
+  if (!w || !h) return;
+  const pose = (r, radius, fit) => {
+    const s = (fit === "contain" ? Math.min : Math.max)(r.width / w, r.height / h);
+    const x = (r.width - w * s) / 2, y = (r.height - h * s) / 2;
+    return {transform: `translate(${r.left + x}px, ${r.top + y}px) scale(${s})`,
+      clipPath: `inset(${Math.max(0, -y / s)}px ${Math.max(0, -x / s)}px round ${parseFloat(radius) / s}px)`};
+  };
+  const style = getComputedStyle(to);
+  const start = pose(f.r, f.radius, f.fit), end = pose(to.getBoundingClientRect(), style.borderTopLeftRadius, style.objectFit);
+  ghost.className = "flight";
+  ghost.alt = "";
+  ghost.removeAttribute("data-head");
+  ghost.removeAttribute("data-fly");
+  for (const effect of ghost.getAnimations()) effect.cancel();
+  document.body.append(ghost);
+  const motion = ghost.animate([start, end], {duration: 360, easing: EASE, fill: "both"});
+  const reveal = to.animate([{opacity: 0}, {}], {delay: 220, duration: 140, fill: "backwards"});
+  let timer;
+  const done = () => {
+    if (finishFlight !== done) return;
+    clearTimeout(timer);
+    removeEventListener("scroll", done, true);
+    removeEventListener("resize", done);
+    motion.cancel();
+    reveal.cancel();
+    ghost.remove();
+    finishFlight = null;
+  };
+  finishFlight = done;
+  motion.onfinish = () => {
+    if (finishFlight !== done) return;
+    // A small cover may arrive well before the full page. Never leave it floating over a scroll.
+    addEventListener("scroll", done, true);
+    addEventListener("resize", done);
+    timer = setTimeout(done, 1200);
+    const fade = () => {
+      if (finishFlight === done) ghost.animate([{opacity: 1}, {opacity: 0}], {duration: 90, fill: "forwards"}).onfinish = done;
+    };
+    if (to.complete || !to.decode) fade();
+    else to.decode().then(fade, done);
+  };
+  return to;
 }
-function unfold() {
+function unfold(target) {
   if (still()) return;
-  const units = [...view.querySelectorAll(".lede, .card, .stack, .item, .viewer, .studio, .start, .ways")].filter(u => u.getClientRects().length && !u.closest("dialog")).slice(0, 14);
-  units.forEach((u, i) => u.animate(u.matches(".card, .stack, .item")
-    ? [{opacity: 0, transform: "perspective(800px) rotateX(-62deg)", transformOrigin: "50% 0"}, {opacity: 1, transform: "none", transformOrigin: "50% 0"}]
-    : [{opacity: 0, transform: "translateY(10px)"}, {opacity: 1, transform: "none"}], {duration: D * .8, delay: 90 + i * 38, easing: EASE, fill: "backwards"}));
+  const units = [...view.querySelectorAll(".lede, .card, .stack, .item, .viewer, .studio, .start, .ways")]
+    .filter(u => !u.closest("dialog") && !(target && u.contains(target)) && u.getClientRects().length).slice(0, 12);
+  units.forEach((u, i) => u.animate([{opacity: 0, transform: "translateY(7px)"}, {opacity: 1, transform: "none"}],
+    {duration: 260, delay: Math.min(i, 6) * 18, easing: EASE, fill: "backwards"}));
 }
 
 const NOTICED = say("隐私说明", "Privacy notice");
@@ -584,7 +628,8 @@ const elsewhere = err => err.status === 409 && /^the day's story changed/.test(e
 const post = (path, body) => send(path, "POST", body);
 
 const enter = (path, body) => fetch(ROOT + path, {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-// What the service's settings tell anyone before they sign in: whether it keeps accounts, and its privacy notice.
+// What the service's settings tell anyone before they sign in: whether it keeps accounts, its privacy notice and whether
+// people sign in and register by passkeys.
 const service = () => fetch(ROOT + "service").then(async r => {
   if (r.ok) return r.json();
   throw Object.assign(new Error((await r.json().catch(() => ({}))).error || String(r.status)), {status: r.status});
@@ -599,16 +644,70 @@ function notice(s) {
 const unnoticed = (err, again) => unread(document.getElementById("privacy"), say(`无法加载隐私说明。${cause(err)}。`,
   `Couldn’t load the privacy notice. ${cause(err)}`), again);
 
-// Signing in, by a pairing code that another device of the person made, by a device's token, or by an invite link or a
-// trip's join code given here. A household's service lets a device in by the token its command line gives, and one
-// with accounts by an invite or a pairing code, and its command line gives no token. A pairing link opened in a
-// browser fills its code in, and signs in only when asked, as the code may be meant for an iPhone that lacks the app.
+// Bytes as base64url without padding, as the service reads a passkey's, and back.
+const packed = data => btoa(String.fromCharCode(...new Uint8Array(data))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unpacked = text => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+// Whether this browser makes passkeys and the service signs in by them, as GET /v1/service says.
+const passkeyed = s => Boolean(s && s.passkeys && window.PublicKeyCredential && navigator.credentials);
+// A call to the passkeys' routes, which need no token, refused with what the service says.
+async function keyed(path, body) {
+  const r = await enter("passkeys/" + path, body);
+  const made = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(made.error || String(r.status)), {status: r.status});
+  return made;
+}
+// A new passkey made at the browser's prompt from the options the service gives: the account's next, for someone signed
+// in, or for someone new the passkey of a new account under the name given, which signs this browser in.
+async function makePasskey(body) {
+  const o = await keyed("register/options", body);
+  const made = await navigator.credentials.create({publicKey: {...o, challenge: unpacked(o.challenge), user: {...o.user, id: unpacked(o.user.id)},
+    excludeCredentials: o.excludeCredentials.map(c => ({...c, id: unpacked(c.id)}))}});
+  return keyed("register", {challenge: o.challenge, id: packed(made.rawId), clientDataJSON: packed(made.response.clientDataJSON),
+    attestationObject: packed(made.response.attestationObject), kind: "browser"});
+}
+// Signing this browser in by any passkey of the service's site that the browser's prompt offers.
+async function passkeySignIn() {
+  const o = await keyed("signin/options", {});
+  const used = await navigator.credentials.get({publicKey: {challenge: unpacked(o.challenge), rpId: o.rpId, timeout: o.timeout,
+    userVerification: o.userVerification, allowCredentials: []}});
+  const r = used.response;
+  return keyed("signin", {challenge: o.challenge, id: packed(used.rawId), clientDataJSON: packed(r.clientDataJSON),
+    authenticatorData: packed(r.authenticatorData), signature: packed(r.signature), userHandle: r.userHandle ? packed(r.userHandle) : null, kind: "browser"});
+}
+// What the service says when a passkey does not sign in or is not made, as the pages tell it.
+const UNKEYED = [
+  [/^registration is closed$/, say("暂未开放注册新账号。", "New accounts can’t be created right now.")],
+  [/^registration is full$/, say("新账号名额已满。", "No more new accounts can be created.")],
+  [/^as many accounts as may be made/, say("今天创建的新账号太多了，请明天再试。", "Too many accounts were created today. Try again tomorrow.")],
+  [/^no account has this passkey$/, say("没有账号使用这个通行密钥，它可能已被移除。", "No account uses this passkey. It may have been removed.")],
+  [/^too many (codes that were not codes|passkey requests)/, say("尝试次数过多，请 10 分钟后再试。", "Too many attempts. Try again in 10 minutes.")],
+  [/^name is how the trips you join know you, at most 40 letters$/, say("名字最多可填 40 个字符。", "Enter a name of up to 40 characters.")],
+  [/^this passkey is kept already$/, say("这个通行密钥已经添加过了。", "This passkey has already been added.")]];
+// Why a passkey did not sign in or was not made: its prompt was closed, the device holds one of the account's
+// already, the service said why, or the service could not be reached.
+const unkeyed = err => (err.name === "NotAllowedError" ? say("未使用通行密钥。", "The passkey wasn’t used.")
+  : err.name === "InvalidStateError" ? say("这台设备上已有这个账号的通行密钥。", "This device already has a passkey for this account.")
+  : err.status ? (UNKEYED.find(([pattern]) => pattern.test(err.message)) || [null, why(err)])[1]
+  : err instanceof TypeError ? say("无法连接到服务。", "Couldn’t reach the service.") : String(err.message || err));
+
+// Signing in, by a passkey, by a pairing code that another device of the person made, by a device's token, or by an
+// invite link or a trip's join code given here, and while the service lets someone new register, by a new account's
+// passkey. A household's service lets a device in by the token its command line gives, and one with accounts by a
+// passkey, an invite or a pairing code, and its command line gives no token. A pairing link opened in a browser fills
+// its code in, and signs in only when asked, as the code may be meant for an iPhone that lacks the app.
 async function signIn(said = "", code = "") {
   me = null;
   document.getElementById("who").textContent = "";
-  const s = await service().catch(failed => ({failed}));
+  const s = await service().catch(failed => ({failed})), keys = passkeyed(s);
   canvas({level: "gate"});
-  view.innerHTML = `<img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${say("登录", "Sign in")}</h1><p class="quiet">${s.accounts === false
+  view.innerHTML = `<img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${say("登录", "Sign in")}</h1>${keys ? `
+    <div class="row"><button type="button" id="passkey">${say("通行密钥登录", "Sign in with a passkey")}</button></div><p id="keymsg" class="quiet" role="status">${esc(said)}</p>
+    ${s.register ? `<details class="fold"><summary>${say("创建账号", "Create an account")}</summary><form class="box" id="new">
+      <label for="newname">${say("你的名字", "Your name")}</label><input id="newname" name="name" maxlength="40" required autocomplete="nickname">
+      <p class="quiet">${say("同行的人会看到这个名字。下一步会在这台设备上创建通行密钥，以后用面容、指纹或设备密码登录。",
+        "The people in your trips will see this name. Next, you’ll create a passkey on this device, which signs you in with Face ID, Touch ID or your device passcode.")}</p>
+      <div class="row"><button>${say("创建账号", "Create account")}</button></div><p id="newmsg" class="quiet" role="status"></p></form></details>` : ""}
+    <details class="fold"${code ? " open" : ""}><summary>${say("使用配对码", "Use a code")}</summary>` : ""}<p class="quiet">${s.accounts === false
       ? say("如果你自己搭建了服务，请在服务器上运行 <code>sycamo serve 目录 --add-device 名字</code>，然后在这里输入生成的设备令牌。这台设备会保持登录。",
         "If you host Sycamo yourself, run <code>sycamo serve FOLDER --add-device NAME</code> on your server and enter the device token here. You’ll stay signed in on this device.")
       : say("用 iPhone 登录过梧桐记？点「设置」里的「在网页上登录」，在这里输入配对码。也可以在已登录的浏览器里点右上角的名字获取配对码。",
@@ -618,8 +717,30 @@ async function signIn(said = "", code = "") {
       "The pairing code is filled in. Select Sign in to sign in on this browser. To sign in to the Sycamo app instead, scan the pairing QR code with the Camera on an iPhone that has the app.")}</p>` : ""}
     <form class="box" id="in"><label for="token">${s.accounts === false ? say("配对码或设备令牌", "Pairing code or device token") : say("配对码、加入码或设备令牌", "Pairing code, join code or device token")}</label><input id="token" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${esc(code)}">
       ${s.accounts === false ? "" : `<p class="quiet">${say("登录后，这台设备会保持登录状态。", "You’ll stay signed in on this device.")}</p>`}
-      <div class="row"><button>${say("登录", "Sign in")}</button></div><p id="msg" class="quiet">${esc(said)}</p></form><p class="quiet" id="privacy"></p>`;
+      <div class="row"><button>${say("登录", "Sign in")}</button></div><p id="msg" class="quiet">${keys ? "" : esc(said)}</p></form>${keys ? "</details>" : ""}<p class="quiet" id="privacy"></p>`;
   if (s.failed) unnoticed(s.failed, () => signIn(said, code)); else notice(s);
+  if (keys) {
+    document.getElementById("passkey").onclick = async e => {
+      e.target.disabled = true;
+      try {
+        await passkeySignIn();
+        if (location.hash.startsWith("#/pair/")) history.replaceState(null, "", "#/");
+        return route();
+      } catch (err) { document.getElementById("keymsg").textContent = unkeyed(err); }
+      e.target.disabled = false;
+    };
+    if (s.register) document.getElementById("new").onsubmit = async e => {
+      e.preventDefault();
+      const button = e.target.querySelector("button");
+      button.disabled = true;
+      try {
+        await makePasskey({name: document.getElementById("newname").value.trim()});
+        if (location.hash.startsWith("#/pair/")) history.replaceState(null, "", "#/");
+        return route();
+      } catch (err) { document.getElementById("newmsg").textContent = unkeyed(err); }
+      button.disabled = false;
+    };
+  }
   document.getElementById("in").onsubmit = async e => {
     e.preventDefault();
     const given = document.getElementById("token").value.trim(), msg = document.getElementById("msg");
@@ -693,6 +814,8 @@ async function join(code = "") {
   if (who && who.request) { history.replaceState(null, "", "#/wait/" + who.request); return route(); }
   me = known ? who : null;
   document.getElementById("who").textContent = known ? who.name : "";
+  // Someone with an account and no device signed in here signs in by a passkey, and then asks with that account.
+  const s = known ? null : await service().catch(() => null), keys = passkeyed(s);
   canvas({level: "gate"});
   view.innerHTML = `<div class="start"><img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${title}</h1>
       <p class="quiet">${known ? say(`你将以 ${esc(who.name)} 的身份申请加入。发起人同意后，你就可以查看这趟旅行。`, `Request to join as ${esc(who.name)}. You’ll have access once the trip owner approves.`)
@@ -701,10 +824,19 @@ async function join(code = "") {
     <form class="box centred" id="join">${known ? "" : `<label>${say("你的名字", "Your name")}</label><input name="name" maxlength="60" required autocomplete="nickname">`}
       ${typed ? `<label>${say("六位加入码（由发起人提供，每分钟更新）", "Six-digit code from the trip owner (changes every minute)")}</label>
         <input name="code" class="digits" inputmode="numeric" maxlength="7" required autocomplete="off" spellcheck="false" value="${esc(code)}">` : ""}
-      <div class="row"><button>${say("申请加入", "Ask to join")}</button></div><p id="msg" class="quiet"></p></form><p class="quiet centred" id="privacy"></p>`;
+      <div class="row"><button>${say("申请加入", "Ask to join")}</button>${keys ? `<button type="button" class="light" id="passkey">${say("通行密钥登录", "Sign in with a passkey")}</button>` : ""}</div>
+      <p id="msg" class="quiet"></p></form><p class="quiet centred" id="privacy"></p>`;
   const settings = () => service().then(notice, err => unnoticed(err, settings));
   settings();
   document.getElementById("join").onsubmit = e => { e.preventDefault(); joinBy(e.target, document.getElementById("msg"), code); };
+  if (keys) document.getElementById("passkey").onclick = async e => {
+    e.target.disabled = true;
+    try {
+      await passkeySignIn();
+      return join(code);
+    } catch (err) { document.getElementById("msg").textContent = unkeyed(err); }
+    e.target.disabled = false;
+  };
 }
 
 // A time of today by the clock, and of another day with its date.
@@ -863,7 +995,8 @@ function tell(j, more = "") {
 }
 // A job followed until it ends. A poll that gets no answer, or one that says the service failed, is made again after
 // the pause, as a poll of the trip is, and a job the service no longer knows has ended for the page.
-async function watch(job, then) {
+async function watch(job, follow = false) {
+  const seen = new Set([job.id]);
   tell(job);
   for (;;) {
     const j = await api("jobs/" + job.id).catch(err => {
@@ -874,9 +1007,13 @@ async function watch(job, then) {
     });
     if (j) {
       heard();
+      if (follow && j.state === "done" && j.next && !seen.has(j.next)) {
+        seen.add(j.next);
+        job = {...j, id: j.next, state: "queued"};
+        continue;
+      }
       if (j.state === "done" || j.state === "failed") {
         tell(j, j.state === "failed" ? " · " + ended(j) : "");
-        if (then) then(j);
         return j;
       }
       tell(j, j.state === "running" && j.log ? " · " + j.log.trim().split("\n").pop().slice(0, 60) : "");
@@ -894,9 +1031,12 @@ function face(trip, date, made, large = false) {
 }
 
 async function trips() {
+  const round = paging;
   const list = await api("trips");
+  if (round !== paging) return;
   // The picture that stands for each trip, none while it has none, or why the trip could not be read for it.
   const found = await Promise.all(list.map(t => (t.prepared ? api("trips/" + encodeURIComponent(t.trip)).catch(err => err) : null)));
+  if (round !== paging) return;
   const pick = (f, i, large) => {
     if (!f) return "";
     if (f instanceof Error) return f;
@@ -1025,7 +1165,10 @@ async function upload(trip, files, deviceName, visible, done) {
       } catch (err) {
         failed++; console.warn(f.name, err);
         // An original refused for want of room leaves none for those after it.
-        if (err.status === 507 || err.status === 403) { full = EN ? plain(err.message) : translate(FULL, err.message); next = todo.length; }
+        if (err.status === 507 || err.status === 403 || err.message === "storage-full") {
+          full = limited(err.message) || (EN ? plain(err.message) : translate(FULL, err.message));
+          next = todo.length;
+        }
       }
       show();
     }
@@ -1040,7 +1183,9 @@ async function upload(trip, files, deviceName, visible, done) {
 const stage = (t, date) => (t.making || {})[date];
 const doing = (t, date) => ({running: say("正在生成", "Creating…"), queued: say("排队中", "Queued")})[stage(t, date)] || "";
 // Whether the prepare under way makes the days that wait once it is done.
-const waits = t => Boolean(t.preparing && t.prepare_makes_days);
+const waits = t => Boolean(t.preparing && t.prepare_makes_days && (t.jobs || []).some(j =>
+  j.kind === "prepare" && ["queued", "running"].includes(j.state) && !j.options?.book && !j.options?.maintenance && !j.options?.dates));
+const booking = t => (t.jobs || []).find(j => j.kind === "make" && ["queued", "running"].includes(j.state));
 // The parts a day leaves for later, named in a line, in Chinese with 和 before the last and in English with "and".
 const PART = say({live: "实况照片", looks: "其他样式", video: "视频"}, {live: "the Live Photos", looks: "the other looks", video: "the movie"});
 const parted = parts => {
@@ -1048,32 +1193,46 @@ const parted = parts => {
   return EN ? joined.charAt(0).toUpperCase() + joined.slice(1) : joined;
 };
 
+// Private previews can be served with no-store. Keep only images still present in the fresh response.
+function refreshPictures(panel, html) {
+  const old = new Map([...panel.querySelectorAll("img")].map(img => [img.getAttribute("src"), img]));
+  const next = document.createElement("template");
+  next.innerHTML = html;
+  const fragment = document.adoptNode(next.content);
+  for (const img of fragment.querySelectorAll("img")) {
+    const previous = old.get(img.getAttribute("src"));
+    if (previous && previous.naturalWidth) img.replaceWith(previous);
+  }
+  panel.replaceChildren(fragment);
+}
+
 // The days of a trip, each by the picture that stands for it, with what the service is doing to it.
 function cards(name, t) {
   const days = t.dates.map(d => {
     const made = t.days[d], src = made && !t.withheld ? face(name, d, made) : "", now = doing(t, d);
-    const tag = now || (made && stale(made, t) ? (waits(t) ? say("整理后自动更新", "Updates after sorting") : say("需要更新", "Update needed"))
+    const tag = now || (made && stale(made, t) ? (waits(t) ? say("等待更新", "Update pending") : say("需要更新", "Update needed"))
       : made && made.waits ? say("等待原片", "Waiting for originals") : "");
     return `<a class="card" href="#/day/${esc(name)}/${d}">${src ? `<img class="picture" loading="lazy" src="${esc(src)}" alt="" data-fly="day:${d}">`
-        : `<div class="picture empty">${now || (made && t.withheld ? say("重新整理后可查看", "Available after sorting") : waits(t) ? say("整理后自动生成", "Starts after sorting")
+        : `<div class="picture empty">${now || (made && t.withheld ? say("重新整理后可查看", "Available after sorting") : waits(t) ? say("等待生成", "Creation pending")
           : t.role === "viewer" ? say("尚未生成", "Not ready yet") : say("点此生成当天作品", "Create highlights"))}</div>`}
       <b>${say(`<span class="date">${dotted(d)}</span> ${weekday(d)}`, `<span class="date">${dated(d)}</span>`)}</b><span>${made
         ? `${esc(made.title || say(`${made.picks} 张精选`, many(made.picks, "pick")))}${tag ? ` · <i class="tag">${tag}</i>` : ""}` : now || waits(t) ? "" : say("尚未生成", "Not ready yet")}</span></a>`;
   }).join("");
   return days ? `<div class="cards">${days}</div>`
     : `<p class="quiet">${t.preparing ? say("正在整理照片，完成后各天会按日期显示在这里。", "Sorting photos. The days will appear here once that’s done.")
-      : t.photos ? say("照片整理好后，各天会按日期显示在这里。", "Once the photos are sorted, the days will appear here.") : say("先添加照片吧。", "Add photos to get started.")}</p>`;
+      : t.photos ? say("点「制作」生成每日作品或纪念册。", "Choose Make to create daily highlights or a book.") : say("先添加照片吧。", "Add photos to get started.")}</p>`;
 }
 
 // What the service is doing to a trip, in one line.
 function progress(t) {
   const making = Object.keys(t.making || {}).length;
   if (t.preparing) return t.preparing === "queued" ? say("照片已加入整理队列。", "Your photos are queued for sorting.")
-    : say(`正在整理照片${t.prepare_makes_days ? "，完成后将自动生成每天的作品" : ""}。`, `Sorting photos${t.prepare_makes_days ? ". Daily highlights will be created automatically" : ""}.`);
+    : say("正在整理照片。", "Sorting photos.");
+  if (booking(t)) return booking(t).state === "queued" ? say("纪念册排队中。", "Book queued.") : say("正在制作纪念册。", "Creating your book…");
   return making ? say(`正在为 ${making} 天的行程生成作品，完成一天就会在这里显示一天。`, `Creating highlights for ${many(making, "day")}. Each day will appear here as soon as it’s ready.`) : "";
 }
 function busy(box, t) {
-  const text = progress(t), p = t.progress && t.progress.kind === (t.preparing ? "prepare" : "day") ? t.progress : null;
+  const text = progress(t), p = t.progress && t.progress.kind === (t.preparing ? "prepare" : booking(t) ? "make" : "day") ? t.progress : null;
   report(box, text, Boolean(text), p, p && p.date ? dated(p.date) : "");
 }
 
@@ -1086,7 +1245,7 @@ let paging = 0;
 function track(t, then, date) {
   const here = location.hash, round = ++tracking;
   clearTimeout(ticking);
-  if (!t.preparing && !Object.keys(t.making || {}).length && !(date && (t.later || {})[date])) return;
+  if (!t.preparing && !booking(t) && !Object.keys(t.making || {}).length && !(date && (t.later || {})[date])) return;
   const current = () => round === tracking && location.hash === here;
   const tick = () => {
     ticking = setTimeout(async () => {
@@ -1107,8 +1266,8 @@ const family = name => {
 };
 // What a trip says while an original withdrawn from it may still show in what it made, until a prepare ends well.
 const held = t => !t.withheld || !t.prepared ? "" : t.preparing
-  ? say("有原片被撤回，正在重新整理剩余照片。整理完成后，每日作品会重新生成。之前做好的纪念册会删除，发起人可以重新制作。",
-    "An original was withdrawn, and the remaining photos are being sorted again. Once that’s done, the daily highlights are made again. The book made before is deleted, and the trip owner can make it again.")
+  ? say("有原片被撤回，正在整理剩余照片。发起人可以重新制作纪念册。",
+    "An original was withdrawn, and the remaining photos are being sorted again. The trip owner can create a new book.")
   : say("有原片被撤回，照片需要重新整理。整理完成前，每日作品和纪念册暂不开放。",
     "An original was withdrawn, so the photos need sorting again. Until then, the daily highlights and the book stay closed.");
 // The language of the words a trip's pictures and book print beside its own: Chinese for a trip made before trips had one.
@@ -1186,20 +1345,90 @@ function underway(name, t, roll) {
     }).join("")}</div>` : ""}
     ${books(name, t) ? `<p>${books(name, t)}</p>` : ""}`;
 }
-const bookRow = (name, t, owns) => `<div class="row">${owns ? `<button id="make" class="light"${t.prepared && !t.withheld ? "" : " disabled"}>${say("制作纪念册", "Create book")}</button>` : ""}<span id="book">${books(name, t)}</span></div>
+const bookRow = (name, t, owns) => `<div class="row">${owns ? `<button id="make" class="light"${booking(t) ? " disabled" : ""}>${say("制作纪念册", "Create book")}</button>` : ""}<span id="book">${books(name, t)}</span></div>
       ${owns ? `<p class="quiet" id="unbooked" hidden></p>` : `<p class="quiet">${say("纪念册由发起人制作。", "The trip owner creates the book.")}</p>`}`;
-// The book made, followed until it ends, or why it could not be asked for, said under its button.
-function booker(name) {
-  const booking = document.getElementById("unbooked");
-  const book = async () => {
-    const job = await post(`trips/${name}/make`).catch(err => err);
-    if (!(job instanceof Error)) { booking.hidden = true; return watch(job, () => route()).catch(() => {}); }
-    if (job.message !== SIGNED_OUT && booking.isConnected) {
-      failure(booking, say(`纪念册制作失败。${cause(job)}。`, `Couldn’t create the book. ${cause(job)}`), job, book);
+function requestMake(name, button, message, query, failed, done) {
+  const ask = async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    message.hidden = true;
+    const job = await post(`trips/${name}/prepare${query}`).catch(err => err);
+    if (!button.isConnected) return;
+    if (job instanceof Error) {
+      button.disabled = false;
+      if (job.message !== SIGNED_OUT) failure(message, failed + cause(job), job, ask);
+      return;
     }
+    sink(button.closest("dialog"));
+    const result = await watch(job, Boolean(query)).catch(() => null);
+    if (!button.isConnected) return;
+    button.disabled = false;
+    if (result?.state === "done") done();
   };
-  document.getElementById("make").onclick = book;
+  button.onclick = ask;
 }
+function booker(name, done = () => route()) {
+  requestMake(name, byId("make"), byId("unbooked"), "?book=1", say("纪念册制作失败。", "Couldn’t create the book. "), done);
+}
+
+function recordGrid(name, records, names, canMake) {
+  const labels = say({photo: "照片", clip: "视频", voice: "录音", words: "文字", place: "地点"},
+    {photo: "Photo", clip: "Video", voice: "Voice note", words: "Note", place: "Place"});
+  const voice = duration => {
+    const seconds = Number.isFinite(duration) && duration > 0 ? Math.max(1, Math.round(duration)) : 0;
+    const label = seconds ? say(`录音，${seconds} 秒`, `Voice note, ${many(seconds, "second")}`) : labels.voice;
+    return `<div class="voice-note" role="img" aria-label="${label}"><span data-seconds="${seconds}">
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <path d="M4 8Q6 10 4 12 M8 5Q13 10 8 15 M12 2Q20 10 12 18"/></svg></span>
+      ${seconds ? `<time datetime="PT${seconds}S">${seconds}″</time>` : labels.voice}</div>`;
+  };
+  const groups = new Map();
+  for (const r of records) {
+    const date = /^\d{4}-\d{2}-\d{2}/.exec(r.at)?.[0] || "";
+    if (!groups.has(date)) groups.set(date, []);
+    groups.get(date).push(r);
+  }
+  const tile = r => {
+    const time = /^\d{4}-\d{2}-\d{2}[T ](\d{2}:\d{2})/.exec(r.at)?.[1];
+    const who = r.mine ? say("我", "Me") : names[r.person];
+    const stamp = [time, who, r.visible === "author" && say("仅自己可见", "Only me")].filter(Boolean).map(esc).join(" · ");
+    const label = labels[r.kind] || say("记录", "Entry");
+    const picture = r.kind === "photo" && /^[0-9a-f]{32}$/.test(r.id);
+    return `<li data-entry="${esc(r.id)}">${picture
+      ? `<img loading="lazy" decoding="async" src="${ROOT}trips/${esc(name)}/records/${esc(encodeURIComponent(r.id))}" alt="${esc(label)}">`
+      : r.kind === "voice" ? voice(r.seconds)
+      : `<div class="entry"><b>${esc(label)}</b>${r.text ? `<p>${esc(r.text)}</p>` : ""}</div>`}
+      <small>${stamp}</small></li>`;
+  };
+  return [...groups.keys()].sort().reverse().map(date => {
+    const items = groups.get(date).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    const visual = items.some(r => r.kind === "photo" || r.kind === "clip");
+    return `<section class="record-day"><div class="row"><h2>${date ? esc(dated(date)) : say("日期不详", "Date unknown")}<small>${items.length}</small></h2>
+      ${date && visual && canMake ? `<button class="small light" data-create-day="${date}">${say("制作这一天", "Make this day")}</button>` : ""}</div>
+      <p class="quiet" role="status" hidden></p><ul class="record-grid">${items.map(tile).join("")}</ul></section>`;
+  }).join("") || `<p class="quiet">${canMake ? say("还没有记录。点 + 添加照片或视频。", "No entries yet. Use + to add photos or videos.") : say("还没有共享记录。", "No shared entries yet.")}</p>`;
+}
+
+function recordMap(name, records, panel) {
+  const located = records.filter(r => r.mine && placeable(r.gps) && /^[0-9a-f]{32}$/.test(r.id));
+  if (!located.length) return null;
+  const points = located.map(r => unit(r.gps)), fit = aim(points, 180), pins = [];
+  for (const r of located) {
+    const u = unit(r.gps);
+    const near = pins.find(p => Math.hypot(p.u[0] - u[0], p.u[1] - u[1]) * fit.s < 76);
+    if (near) { near.count++; continue; }
+    const label = dated(r.at.slice(0, 10)), time = r.at.slice(11, 16);
+    pins.push({u, href: "#/trip/" + encodeURIComponent(name), key: "entry:" + r.id, count: 1,
+      label, small: time, name: label + " " + time, src: r.kind === "photo" ? ROOT + "trips/" + name + "/records/" + r.id : "",
+      open() {
+        flip("time");
+        panel.querySelector(`[data-entry="${r.id}"]`)?.scrollIntoView({block: "center", behavior: still() ? "instant" : "smooth"});
+      }});
+  }
+  return {kind: "trip", pins, least: 180, line: points,
+    note: say("按记录时间连线，仅自己可见", "Your locations, connected in time order")};
+}
+
 function tripMap(name, t) {
   if (t.withheld) return null;
   const days = t.dates.filter(d => t.days[d] && placeable(t.days[d].centre)), groups = [];
@@ -1215,12 +1444,15 @@ function tripMap(name, t) {
 }
 
 async function trip(name) {
+  const round = paging;
   const t = await api("trips/" + name);
+  if (round !== paging) return;
   // Every device of a household owns every trip. With accounts a viewer looks, and only the owner makes the book,
   // invites, takes people out and removes the trip.
   const role = t.role || "owner", adds = role !== "viewer", owns = role === "owner";
   let [people, invites, asked] = accounts() ? await Promise.all([api(`trips/${name}/people`), ...(owns ? [api(`trips/${name}/invites`), api(`trips/${name}/requests`)] : [])])
     : [[]];
+  if (round !== paging) return;
   invites ||= [];
   asked ||= [];
   const names = Object.fromEntries(people.map(p => [p.person, p.name])), others = people.some(p => !p.you);
@@ -1229,6 +1461,7 @@ async function trip(name) {
   const folks = () => say(`${people.length} 位`, many(people.length, "person", "people")) + (asked.length ? say(` · ${asked.length} 个申请`, ` · ${asked.length} pending`) : "");
   // Whether the trip's faces are told apart, which waits until everyone in it agreed, and the caller's own answer.
   let faces = accounts() ? await api(`trips/${name}/faces`).catch(() => null) : null;
+  if (round !== paging) return;
   const facing = () => {
     if (!faces || faces.never) return "";
     const mine = faces.people.find(p => p.you)?.agreed, left = faces.people.filter(p => !p.agreed).map(p => p.name || "?");
@@ -1243,6 +1476,7 @@ async function trip(name) {
     ? say("（", " (") + Object.entries(now.devices).map(([d, n]) => esc(roll(d)) + " " + n).join(say("，", ", ")) + say("）", ")") : ""}`;
   const deviceName = localStorage.getItem("device:" + name) || "";
   const peopleTitle = owns ? say("同行的人与邀请", "People and invitations") : say("同行的人", "People");
+  const showRecords = !document.documentElement.dataset.root;
   const last = !t.withheld && Object.keys(t.days).at(-1), cover = last ? face(name, last, t.days[last], true) : "";
   view.innerHTML = `<div class="lede">${cover ? `<img class="cover" src="${esc(cover)}" alt="" data-head data-fly="trip:${esc(name)}">` : ""}<div class="meta">
       ${t.dates.length ? `<p class="eyebrow">${esc(spanOf(t.dates))}</p>` : ""}<h1>${esc(t.title)}</h1>
@@ -1252,19 +1486,26 @@ async function trip(name) {
     <div class="notice" id="held"${held(t) ? "" : " hidden"}>${held(t)}</div>
     ${adds ? `<p class="quiet" id="onlyme" hidden></p>` : ""}
     <div class="quiet progress" id="progress" hidden></div>
-    <h2>${say("每一天", "Days")}</h2><div id="days">${cards(name, t)}</div>
+    ${showRecords ? `<div class="row record-nav"><div class="scope" role="group" aria-label="${say("旅行内容", "Trip contents")}">
+      <button id="entries" aria-pressed="true" aria-controls="records">${say("记录", "Records")}</button>
+      <button id="highlights" aria-pressed="false" aria-controls="days">${say("作品", "Highlights")}</button></div>
+      <button id="refresh-records" class="small light">${say("刷新", "Refresh")}</button></div>
+      <div id="records"><p class="quiet" role="status">${say("正在加载记录…", "Loading records…")}</p></div>` : `<h2>${say("每一天", "Days")}</h2>`}
+    <div id="days"${showRecords ? " hidden" : ""}><div id="readybooks" class="row"${books(name, t) ? "" : " hidden"}>${books(name, t)}</div>
+      <div id="daycards">${cards(name, t)}</div></div>
     ${adds ? sheet("addsheet", say("添加到这趟旅行", "Add to this trip"), `<div class="row"><label class="button" for="files">${say("添加照片", "Add photos")}</label><input id="files" type="file" multiple accept="image/*,video/*,.heic,.heif,.mov,.aae" hidden>
-      <button id="prepare" class="light">${t.prepared ? say("重新整理", "Sort again") : say("整理照片", "Sort photos")}</button>
       ${accounts() ? `<label class="seen">${say("谁可以看", "Visible to")}<select id="audience"><option value="trip">${say("这趟旅行的所有成员", "Everyone in this trip")}</option>
         <option value="author"${others ? "" : " selected"}>${say("仅自己可见", "Only me")}</option></select></label>` : ""}</div>
-    <p class="quiet" id="unsorted" hidden></p>
     <div id="upbox" hidden><div class="bar"><i id="up"></i></div><p id="upmsg" class="quiet"></p></div>
     <label>${say("设备名称（如 camera 或 phone-a，同一台设备请始终使用同一个名称）", "Device name (use the same name each time, such as camera or phone-a)")}</label><input id="device" value="${esc(deviceName)}" placeholder="camera">`) : ""}
-    ${adds || t.book.length ? sheet("makesheet", say("旅行纪念册", "Trip book"), `
+    ${adds || t.book.length ? sheet("makesheet", MAKE, `
+      ${adds ? `<div class="row"><button id="prepare">${t.prepare_makes_days === false ? say("整理照片", "Sort photos") : say("为每一天制作组图", "Create highlights for all days")}</button></div>
+        <p class="quiet" id="unsorted" role="status" hidden></p>` : ""}
+      ${bookRow(name, t, owns)}
       ${adds ? `<label>${say("封面、组图和纪念册的语言", "Language for covers, carousels and the book")}</label>${owns
         ? `<select id="printed"><option value="zh"${lang(t) === "zh" ? " selected" : ""}>中文</option><option value="en"${lang(t) === "en" ? " selected" : ""}>English</option></select>
           <p class="quiet" id="printedmsg"></p>` : `<p class="quiet">${LANG[lang(t)]}</p>`}` : ""}
-      ${bookRow(name, t, owns)}`) : ""}
+      `) : ""}
     ${sheet("waysheet", UNDERWAY, `<div id="ways">${underway(name, t, roll)}</div>
       ${adds ? `<details class="fold" id="originals"><summary>${say("原片", "Originals")}<small>${accounts() ? owns ? say("可撤回这里列出的任意原片，也可更改自己上传的原片的可见范围", "Withdraw any original listed here, or change who can see your own")
       : say("可撤回自己上传的原片，或更改可见范围", "Withdraw your originals or change who can see them") : say("可撤回任意原片", "Withdraw any original")}</small></summary><div id="sent"></div></details>` : ""}
@@ -1285,23 +1526,102 @@ async function trip(name) {
   shares(view);
   busy($("progress"), t);
   let kept = () => {};
-  const pinned = m => (m ? m.pins.map(p => p.href + p.src).join() : "");
+  let latest = t, journalMap = null, lastRecords;
+  const pinned = m => (m ? m.pins.map(p => [p.key, p.src, p.u, p.count].join()).join("|") : "");
   let charted = pinned(tripMap(name, t));
+  let rendered = cards(name, t);
   const update = now => {
+    latest = now;
     $("counts").innerHTML = counts(now);
     $("held").hidden = !held(now);
     $("held").textContent = held(now);
     busy($("progress"), now);
-    $("days").innerHTML = cards(name, now);
+    const next = cards(name, now);
+    if (rendered !== next) refreshPictures($("daycards"), rendered = next);
+    $("readybooks").innerHTML = books(name, now);
+    $("readybooks").hidden = !$("readybooks").innerHTML;
     $("ways").innerHTML = underway(name, now, roll);
     shares($("ways"));
     if ($("book")) $("book").innerHTML = books(name, now);
-    if ($("make")) $("make").disabled = !now.prepared || Boolean(now.withheld);
-    const m = tripMap(name, now);
+    if ($("make")) $("make").disabled = Boolean(booking(now));
+    const m = journalMap && !panel?.hidden ? journalMap : tripMap(name, now);
     if (pinned(m) !== charted) { charted = pinned(m); canvas({...level, arrived: arrivedOf(now), map: m, again: true}); } else docked(arrivedOf(now));
     kept(now);
     track(now, update);
   };
+  const panel = $("records"), heading = $("counts");
+  const select = records => {
+    if (!panel) return;
+    panel.hidden = !records;
+    $("days").hidden = records;
+    $("entries").setAttribute("aria-pressed", String(records));
+    $("highlights").setAttribute("aria-pressed", String(!records));
+    if (journalMap) {
+      const map = records ? journalMap : tripMap(name, latest);
+      charted = pinned(map);
+      canvas({...level, map, again: true});
+    }
+  };
+  const refresh = async () => {
+    const found = await api("trips/" + name, {cache: "no-store"}).catch(err => err);
+    if (!heading.isConnected) return;
+    if (!(found instanceof Error)) update(found);
+    else if (found.message !== SIGNED_OUT) unheard(found);
+  };
+  const made = () => { select(false); refresh(); };
+  let generation = 0;
+  const loadRecords = async () => {
+    if (!panel?.isConnected) return;
+    const request = ++generation;
+    $("refresh-records").disabled = true;
+    const records = await api(`trips/${name}/records`, {cache: "no-store"}).catch(err => err);
+    if (!panel.isConnected || generation !== request) return;
+    $("refresh-records").disabled = false;
+    if (records instanceof Error) {
+      if (records.status === 401 || records.status === 403 || records.status === 404) {
+        journalMap = null;
+        charted = "";
+        canvas({...level, map: null, again: true});
+      } else if (lastRecords) {
+        unheard(records);
+        return;
+      }
+      panel.innerHTML = '<p class="quiet" role="status"></p>';
+      if (records.message !== SIGNED_OUT) failure(panel.firstChild, say("无法读取记录。", "Couldn’t load the records. ") + cause(records), records, loadRecords);
+      return;
+    }
+    const next = recordGrid(name, records, names, adds);
+    if (next !== lastRecords || !panel.querySelector(".record-day")) {
+      refreshPictures(panel, next);
+      for (const bubble of panel.querySelectorAll(".voice-note [data-seconds]")) {
+        bubble.style.flexGrow = Math.sqrt(Math.max(0, Math.min(60, +bubble.dataset.seconds) - 1) / 59);
+      }
+      lastRecords = next;
+    }
+    journalMap = recordMap(name, records, panel);
+    const map = journalMap && !panel.hidden ? journalMap : tripMap(name, latest);
+    if (charted !== pinned(map)) {
+      charted = pinned(map);
+      canvas({...level, map, again: true});
+    }
+    for (const button of panel.querySelectorAll("[data-create-day]")) {
+      requestMake(name, button, button.closest("section").querySelector("p"), "?date=" + button.dataset.createDay,
+        say("当天作品生成失败。", "Couldn’t create the highlights. "), made);
+    }
+  };
+  if (panel) {
+    panel.addEventListener("error", e => {
+      if (e.target.matches("img")) e.target.replaceWith(Object.assign(document.createElement("div"),
+        {className: "entry", textContent: say("暂无预览", "Preview unavailable")}));
+    }, true);
+    $("entries").onclick = () => {
+      if (panel.hidden) { select(true); loadRecords(); }
+    };
+    $("highlights").onclick = () => select(false);
+    $("refresh-records").onclick = () => { if (!panel.hidden) loadRecords(); refresh(); };
+    select(!last && !books(name, t));
+    if (!panel.hidden) loadRecords();
+  }
   if (adds) {
     const deviceInput = $("device");
     deviceInput.onchange = () => localStorage.setItem("device:" + name, deviceInput.value.trim());
@@ -1323,27 +1643,13 @@ async function trip(name) {
       // The photographs chosen are held apart from the field, which may then take the same ones again.
       const chosen = [...e.target.files], seen = $("audience") ? $("audience").value : "trip";
       e.target.value = "";
-      // Photographs sent are sorted at once, and the service then makes each day that waits. Once some could not be
-      // sent, or the sorting could not be asked for, the line under the bar stays, and the trip is followed in place.
-      upload(name, chosen, d, seen, async (sent, missed) => {
-        const asked = sent ? await post(`trips/${name}/prepare`).catch(err => err) : null;
-        if (asked instanceof Error && asked.message === SIGNED_OUT) return;
-        if (!missed && !(asked instanceof Error)) return route();
-        if (asked instanceof Error) unsorted(asked);
-        track({...t, preparing: "queued"}, update);
+      upload(name, chosen, d, seen, (sent, missed) => {
+        if (!deviceInput.isConnected) return;
+        if (!missed) { $("upbox").hidden = true; sink($("addsheet")); }
+        if (sent) { select(true); loadRecords(); refresh(); }
       });
     };
-    // Sorting the photographs again, followed until it ends, or why it could not be asked for, said under the buttons.
-    const sorting = $("unsorted");
-    const unsorted = err => {
-      if (sorting.isConnected) failure(sorting, say(`照片整理失败。${cause(err)}。`, `Couldn’t sort photos. ${cause(err)}`), err, sort);
-    };
-    const sort = async () => {
-      const job = await post(`trips/${name}/prepare`).catch(err => err);
-      if (!(job instanceof Error)) { sorting.hidden = true; sink($("addsheet")); return watch(job, () => route()).catch(() => {}); }
-      if (job.message !== SIGNED_OUT) unsorted(job);
-    };
-    $("prepare").onclick = sort;
+    requestMake(name, $("prepare"), $("unsorted"), "", say("照片整理失败。", "Couldn’t sort photos. "), made);
     // The originals the caller may withdraw, each photograph once with its files, read when the fold opens.
     const sent = $("sent"), originals = $("originals");
     const list = async () => {
@@ -1368,6 +1674,7 @@ async function trip(name) {
     const show = async (shas, visible) => {
       for (let i = 0; i < shas.length; i += 10000) await post(`trips/${name}/files/visible`, {shas: shas.slice(i, i + 10000), visible});
       if (originals.open) await list();
+      loadRecords();
       update(await api("trips/" + name));
     };
     kept = now => {
@@ -1397,18 +1704,19 @@ async function trip(name) {
         return;
       }
       const button = e.target.closest("[data-sha]");
-      if (!button || !confirm(say(`撤回 ${button.dataset.names}？这会删除原片。每日作品将重新生成，不再包含这张照片。已做好的纪念册会删除，发起人可以重新制作。`,
-        `Withdraw ${button.dataset.names}? This deletes the original. The daily highlights will be made again without it. Any book already made is deleted, and the trip owner can make it again.`))) return;
+      if (!button || !confirm(say(`撤回 ${button.dataset.names}？这会删除原片。重新制作的作品将不再包含这张照片。已做好的纪念册会删除，发起人可以重新制作。`,
+        `Withdraw ${button.dataset.names}? This deletes the original. New highlights won’t include it. Any book already made is deleted, and the trip owner can make it again.`))) return;
       button.disabled = true;
       try {
         await post(`trips/${name}/files/${button.dataset.sha}/remove`);
+        loadRecords();
         await list();
         update(await api("trips/" + name));
       } catch (err) { button.disabled = false; alert(say("撤回失败。", "Couldn’t withdraw the original. ") + why(err)); }
     };
   }
   if (owns) {
-    booker(name);
+    booker(name, made);
     let printed = lang(t);
     $("printed").onchange = async e => {
       const chosen = e.target.value;
@@ -1712,7 +2020,9 @@ function placed(chosen, own) {
 }
 
 async function day(name, date) {
+  const round = paging;
   const t = await api("trips/" + name);
+  if (round !== paging) return;
   // A viewer looks at a day, keeps a version of its share of their own and downloads it, and changes nothing else.
   const made = t.days[date], can = t.role !== "viewer";
   const saved = JSON.parse(localStorage.getItem("switches:" + name) || "{}");
@@ -1726,8 +2036,8 @@ async function day(name, date) {
   };
   if (made && t.withheld) {
     view.innerHTML = `<div class="start"><p class="eyebrow">${dated(date)}</p><h1>${say("当天作品需要更新", "These highlights need updating")}</h1>
-      <p class="quiet">${say(`有原片被撤回。${t.preparing ? "正在重新整理剩余照片，完成后即可查看当天作品。" : "照片需要重新整理，之后才能重新制作当天作品。"}`,
-        `Some originals were withdrawn. ${t.preparing ? "You can view the highlights once the remaining photos have been sorted."
+      <p class="quiet">${say(`有原片被撤回。${t.preparing ? "正在整理剩余照片。请返回旅行页查看最新作品。" : "照片需要重新整理，之后才能重新制作当天作品。"}`,
+        `Some originals were withdrawn. ${t.preparing ? "The remaining photos are being sorted. Return to the trip for the latest highlights."
           : "The remaining photos need sorting again before this day can be made again."}`)}</p></div>${ways}${settings()}`;
     chrome(null);
     const wait = later => (later.withheld ? track(later, wait) : route());
@@ -1753,7 +2063,8 @@ async function day(name, date) {
         : `<button id="go">${say("生成当天作品", "Create highlights")}</button>`}</div>${makeSheet(name, t, can ? daySettings(on, made) : "")}${ways}${settings()}`;
     chrome(null);
     const make = () => build(name, date).catch(() => {});
-    if (!now && can) document.getElementById("go").onclick = make;
+    if (!now && can) requestMake(name, byId("go"), byId("making"), "?date=" + encodeURIComponent(date),
+      say("当天作品生成失败。", "Couldn’t create the highlights. "), () => route());
     if (can) document.getElementById("again").onclick = () => { sink(byId("makesheet")); make(); };
     if (byId("make")) booker(name);
     // A day that waits for the sorting shows how far the sorting has gone, and a day being made the pages drawn so far.
@@ -1776,6 +2087,7 @@ async function day(name, date) {
   // nothing is saved over the version it could not read, until a try again reads it.
   const [record, opening, listing] = await Promise.all([api(`trips/${name}/days/${date}/day.private.json?seen=1`),
     api(`trips/${name}/days/${date}/choice`).then(choice => ({choice}), failed => ({failed})), can ? api(`trips/${name}/files`).catch(err => err) : []]);
+  if (round !== paging) return;
   if (opening.failed) {
     if (opening.failed.message === SIGNED_OUT) return;
     const reason = esc(cause(opening.failed));
@@ -1898,8 +2210,8 @@ async function day(name, date) {
           : say("当天作品正在排队更新", "Highlights queued for update")}${say("，完成后会自动显示新版本。", ". The new version will appear here when it’s ready.")}</span>`
           : stale(made, t) ? `<span>${stale(made, t)}${waits(t) || !can ? "" : say("", " ") + AGAIN}</span>${waits(t) || !can ? ""
             : `<button id="redo" class="small">${say("为所有人更新当天作品", "Update highlights for everyone")}</button>`}` : ""}</div>
-        ${record.waits ? `<div class="notice" id="waits"><span>${say("当前作品使用预览图生成。收到原片后会自动更新，尽量保留你已看过的精选照片和封面。",
-          "These highlights were made from previews. When the originals arrive, they will be made again, keeping the picks and covers you’ve seen where possible.")}</span></div>` : ""}
+        ${record.waits ? `<div class="notice" id="waits"><span>${say("当前作品使用了预览图。原片传完后，点「制作」更新作品。",
+          "These highlights use previews. Once the originals arrive, choose Make to update them.")}</span></div>` : ""}
         <div class="quiet coming" id="coming" hidden></div>
         <h3>${say("封面", "Cover")}</h3><p class="quiet" id="recover" hidden></p><div class="strip" id="covers"></div>
         <h3>${say("样式", "Look")}</h3><div class="strip" id="looks"></div>
@@ -1972,7 +2284,7 @@ async function day(name, date) {
     // The share as the day made it waits for the day's own video while the service makes it, rather than asking for one.
     const made = movie(), film = $("film"), coming = !made && following && left().includes("video") && shape === "3:4" && same(slides(), own());
     [...$("shapes").children].forEach(b => b.classList.toggle("on", b.dataset.shape === shape));
-    $("filmnote").textContent = record.waits ? say("收到原片后生成", "Waiting for originals")
+    $("filmnote").textContent = record.waits ? say("原片传完后可制作", "Make once the originals arrive")
       : made ? say(`${Math.round(made.seconds)} 秒${made.sound ? "，带原声" : ""}`, `${Math.round(made.seconds)} s${made.sound ? ", with sound" : ""}`)
       : coming ? say("正在生成当天的视频", "Creating the day’s movie") : say("沿用当前组图的顺序和样式", "Uses this carousel’s order and look");
     film.classList.toggle("tall", shape === "9:16");
@@ -2275,8 +2587,8 @@ async function day(name, date) {
     const sha = photo(), first = originals.find(f => f.sha256 === sha);
     if (!mine(sha)) return;
     const parts = originals.filter(f => f.device === first.device && family(f.name) === family(first.name));
-    if (!confirm(say(`从这趟旅行中撤回这张照片（${parts.map(f => f.name).join("、")}）？这会删除原片，并重新生成当天作品，不再包含这张照片。已做好的纪念册会删除，发起人可以重新制作。`,
-      `Withdraw this photo (${parts.map(f => f.name).join(", ")}) from the trip? This deletes the original. This day’s highlights will be made again without it. Any book already made is deleted, and the trip owner can make it again.`))) return;
+    if (!confirm(say(`从这趟旅行中撤回这张照片（${parts.map(f => f.name).join("、")}）？这会删除原片。重新制作的作品将不再包含这张照片。已做好的纪念册会删除，发起人可以重新制作。`,
+      `Withdraw this photo (${parts.map(f => f.name).join(", ")}) from the trip? This deletes the original. New highlights won’t include it. Any book already made is deleted, and the trip owner can make it again.`))) return;
     // The studio goes at once, since what it shows is withheld from the moment the photograph is withdrawn.
     view.innerHTML = `<p class="quiet">${say("正在撤回…", "Withdrawing…")}</p>`;
     await post(`trips/${name}/files/${sha}/remove`).catch(err => alert(say("撤回失败。", "Couldn’t withdraw the original. ") + why(err)));
@@ -2703,24 +3015,39 @@ async function photo(name, date, id, num) {
   if ((previous || level.level === "moment") && frame.decode) await frame.decode().catch(() => {});
   if (round !== paging) return;
   const focus = document.activeElement?.dataset.step;
-  view.innerHTML = `<div class="viewer"><div class="photo-frame"></div>
-      <p class="by">${esc([read.when(n), contributor, whyOf(read, n)].filter(Boolean).join(" · "))}</p>
-      <div class="row">${step(i - 1, "prev", say("上一张照片", "Previous photo"), "‹")}<span class="counter" role="status">${i + 1} / ${list.length}</span>${step(i + 1, "next", say("下一张照片", "Next photo"), "›")}</div></div>
-    <nav class="thumbs" aria-label="${say("这个时刻的照片", "Photos of this moment")}">${list.map((j, k) => `<a href="${photoHref(name, date, m, j)}" aria-label="${position(k)}" aria-current="${j === n}"><img src="${esc(read.picture(j))}" alt="" loading="lazy"></a>`).join("")}</nav>
-    ${settings()}`;
+  const oldStrip = view.querySelector(".thumbs");
+  const reuse = previous && oldStrip?.children.length === list.length && list.every((j, k) => {
+    const thumb = oldStrip.children[k];
+    return thumb.getAttribute("href") === photoHref(name, date, m, j) && thumb.firstChild.getAttribute("src") === read.picture(j);
+  });
+  if (!reuse) {
+    view.innerHTML = `<div class="viewer"><div class="photo-frame"></div><p class="by"></p><div class="row"></div></div>
+      <nav class="thumbs" aria-label="${say("这个时刻的照片", "Photos of this moment")}">${list.map((j, k) => `<a href="${photoHref(name, date, m, j)}" aria-label="${position(k)}" aria-current="false"><img src="${esc(read.picture(j))}" alt="" loading="lazy"></a>`).join("")}</nav>
+      ${settings()}`;
+    swipePhotos(view.querySelector(".photo-frame"));
+    settle();
+  }
+  view.querySelector(".viewer .by").textContent = [read.when(n), contributor, whyOf(read, n)].filter(Boolean).join(" · ");
+  view.querySelector(".viewer .row").innerHTML = `${step(i - 1, "prev", say("上一张照片", "Previous photo"), "‹")}<span class="counter" role="status">${i + 1} / ${list.length}</span>${step(i + 1, "next", say("下一张照片", "Next photo"), "›")}`;
   canvas({level: "photo", up: [momentHref(name, date, m), `‹ ${esc(read.title(m))}`]});
   const holder = view.querySelector(".photo-frame"), strip = view.querySelector(".thumbs"), active = strip.children[i];
-  holder.append(frame);
-  if (previous && !still()) {
+  strip.querySelector('[aria-current="true"]')?.setAttribute("aria-current", "false");
+  active.setAttribute("aria-current", "true");
+  if (reuse && previous.src !== frame.src && !still()) {
+    for (const effect of previous.getAnimations()) effect.cancel();
     previous.removeAttribute("data-head");
     previous.removeAttribute("data-fly");
     previous.alt = "";
-    holder.prepend(previous);
-    previous.animate([{opacity: 1}, {opacity: 0}], {duration: 160, fill: "forwards"}).onfinish = () => previous.remove();
-    frame.animate([{opacity: 0}, {opacity: 1}], {duration: 160});
-  }
-  strip.scrollLeft = active.getBoundingClientRect().left - strip.getBoundingClientRect().left + (active.offsetWidth - strip.clientWidth) / 2;
+    holder.replaceChildren(previous, frame);
+    previous.animate([{opacity: 1}, {opacity: 0}], {duration: 200, easing: "ease-in", fill: "forwards"}).onfinish = () => previous.remove();
+    frame.animate([{opacity: 0}, {opacity: 1}], {duration: 200, easing: "ease-out"});
+  } else holder.replaceChildren(frame);
+  const left = strip.scrollLeft + active.getBoundingClientRect().left - strip.getBoundingClientRect().left + (active.offsetWidth - strip.clientWidth) / 2;
+  strip.scrollTo({left, behavior: reuse && !still() ? "smooth" : "instant"});
   if (focus) (view.querySelector(`[data-step="${focus}"]`) || active).focus({preventScroll: true});
+}
+
+function swipePhotos(holder) {
   let start;
   holder.addEventListener("touchstart", e => { start = e.touches.length === 1 ? e.touches[0] : null; }, {passive: true});
   holder.addEventListener("touchend", e => {
@@ -2728,7 +3055,6 @@ async function photo(name, date, id, num) {
     const end = e.changedTouches[0], dx = end.clientX - start.clientX, dy = end.clientY - start.clientY;
     if (Math.abs(dx) > Math.max(45, Math.abs(dy) * 1.7)) view.querySelector(`[data-step="${dx < 0 ? "next" : "prev"}"]`)?.click();
   }, {passive: true});
-  settle();
 }
 
 // The day made, or made again for everyone, with the settings as they stand, which the page opens once it is made. A
@@ -2752,7 +3078,8 @@ async function build(name, date) {
 }
 
 async function account(box) {
-  const [devices, list] = await Promise.all([api("devices"), api("trips")]);
+  const [devices, list, s] = await Promise.all([api("devices"), api("trips"), service().catch(() => null)]);
+  const keys = passkeyed(s) ? await api("passkeys") : null;
   const titles = Object.fromEntries(list.map(t => [t.trip, t.title])), ours = list.filter(t => t.role !== "viewer");
   const always = () => me.faces ? say("取消对所有旅行的统一授权", "Stop agreeing for every trip") : say("对我参加的所有旅行统一授权", "Agree for every trip I’m in");
   box.innerHTML = `<p class="who">${esc(me.name)}</p>
@@ -2764,6 +3091,12 @@ async function account(box) {
       <td>${d.added ? say(dateOf(d.added) + "登录", "Signed in " + dateOf(d.added)) : ""}${d.scope === "upload" ? `<br><small class="quiet">${say(`仅可向“${esc(titles[d.trip] || d.trip)}”上传原片，有效期至 ${dateOf(d.until)}${d.bytes ? `，已上传 ${sized(d.sent)}，最多 ${sized(d.bytes)}` : ""}`,
         `Can upload originals only to “${esc(titles[d.trip] || d.trip)}”, until ${dateOf(d.until)}.${d.bytes ? ` ${sized(d.sent)} of ${sized(d.bytes)} uploaded.` : ""}`)}</small>` : ""}</td>
       <td><button class="small light" data-forget="${esc(d.name)}">${d.this ? say("退出登录", "Sign out") : say("移除", "Remove")}</button></td></tr>`).join("")}</table></details>
+    ${keys ? `<details id="passkeys"><summary>${say("通行密钥", "Passkeys")} · ${keys.length}</summary><p class="quiet">${say("通行密钥用面容、指纹或设备密码登录，不需要配对码。梧桐记只保存通行密钥的公钥。",
+        "A passkey signs you in with Face ID, Touch ID or your device passcode, with no code needed. Sycamo keeps only the passkey’s public key.")}</p>
+      ${keys.length ? `<table id="keys">${keys.map(k => `<tr><td>${esc(k.label || say("通行密钥", "Passkey"))}${k.backed_up ? `<br><small class="quiet">${say("已同步备份", "Backed up")}</small>` : ""}</td>
+        <td>${say(dateOf(k.made) + "添加", "Added " + dateOf(k.made))}${k.used ? `<br><small class="quiet">${say(dateOf(k.used) + "使用过", "Last used " + dateOf(k.used))}</small>` : ""}</td>
+        <td><button class="small light" data-unkey="${esc(k.id)}">${say("移除", "Remove")}</button></td></tr>`).join("")}</table>` : ""}
+      <div class="row"><button class="light" id="addkey">${say("添加通行密钥", "Add a passkey")}</button></div><p class="quiet" id="keymsg" role="status"></p></details>` : ""}
     ${ours.length ? `<details><summary>${say("AI 助手上传码", "AI assistant upload code")}</summary><p class="quiet">${say("使用这个码，AI 助手或电脑上的 <code>sycamo upload</code> 只能向指定旅行上传原片，无法查看其他内容。到期或达到上传上限后，权限自动失效。",
         "This code lets an AI assistant or <code>sycamo upload</code> on a computer upload originals to one trip. It gives no other access. Uploads stop when access expires or the upload limit is reached.")}</p>
       <form class="box" id="agent"><label>${say("选择旅行", "Upload to")}</label><select name="trip">${ours.map(t => `<option value="${esc(t.trip)}">${esc(t.title)}</option>`).join("")}</select>
@@ -2779,6 +3112,23 @@ async function account(box) {
   const $ = id => document.getElementById(id);
   // A code to type on the device to be let in, in two groups of five.
   const shown = (code, line) => `<p class="code">${code.slice(0, 5)} ${code.slice(5)}</p><p class="quiet">${line}</p>`;
+  // The account drawn again with its passkeys as they are now, their fold open.
+  const rekey = async () => { await account(box); if ($("passkeys")) $("passkeys").open = true; };
+  if (keys) {
+    $("addkey").onclick = async e => {
+      e.target.disabled = true;
+      try { await makePasskey({}); return rekey(); } catch (err) { $("keymsg").textContent = unkeyed(err); }
+      e.target.disabled = false;
+    };
+    if ($("keys")) $("keys").onclick = async e => {
+      const button = e.target.closest("[data-unkey]");
+      if (!button || !confirm(say("移除这个通行密钥？移除后，它将不能再登录这个账号。", "Remove this passkey? It will no longer sign in to this account."))) return;
+      try {
+        await post(`passkeys/${encodeURIComponent(button.dataset.unkey)}/remove`);
+        return rekey();
+      } catch (err) { $("keymsg").textContent = say("移除失败。", "Couldn’t remove the passkey. ") + why(err); }
+    };
+  }
   $("devices").onclick = async e => {
     const button = e.target.closest("[data-forget]"), d = button && devices.find(x => x.name === button.dataset.forget);
     if (!d || !confirm(d.this ? say("在这台设备上退出登录？", "Sign out on this device?")
@@ -2852,7 +3202,7 @@ async function route() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
   const same = location.hash === opened, first = opened === null, before = level.level;
   const keep = same ? [...document.querySelectorAll("dialog.sheet[open]")].map(b => b.id).filter(id => KEPT.has(id)) : [];
-  for (const old of document.querySelectorAll(".flight")) for (const animation of old.getAnimations()) animation.cancel();
+  finishFlight?.();
   const backToMoment = before === "photo" && parts[3] === "m" && parts[4] && !parts[5] ? view.querySelector(".viewer [data-head]")?.dataset.fly : null;
   const stepping = before === "photo" && parts[3] === "m" && parts[5];
   const flight = same || first || stepping ? (tapped = null) : takeoff();
@@ -2877,7 +3227,7 @@ async function route() {
     else await trips();
     if (round !== paging) return;
     // A page drawn again in place, as when a day is made, keeps where it was read.
-    if (location.hash !== opened) { scrollTo(0, 0); journal.scrollTop = 0; }
+    if (location.hash !== opened && !stepping) { scrollTo(0, 0); journal.scrollTop = 0; }
     if (backToMoment && level.level === "moment") {
       const image = view.querySelector(`.gallery [data-fly="${backToMoment}"]`), stack = image?.closest("details");
       if (stack) stack.open = true;
@@ -2892,15 +3242,15 @@ async function route() {
     const asked = wanted && byId(wanted);
     wanted = null;
     if (asked) rise(asked);
-    if (flight && level.level !== before) land(flight);
-    if (!same && !first && !stepping) unfold();
+    const target = flight && level.level !== before ? land(flight) : null;
+    if (!same && !first && !stepping) unfold(target);
   } catch (err) {
     // What could not be opened is said with a way to load it again.
     if (round === paging && err.message !== SIGNED_OUT) {
       canvas({level: "gate", up: parts.length ? ["#/", UP_TRIPS] : null});
       view.innerHTML = `<p class="quiet" id="failed"></p>`;
-      unread(document.getElementById("failed"), err.status === 410 ? say("部分照片已不再对全员可见，正在重新生成不含这些照片的当天作品。请稍后再打开。",
-        "Some photos are no longer shared with everyone, and this day’s highlights are being made again without them. Try again shortly.")
+      unread(document.getElementById("failed"), err.status === 410 ? say("部分照片已不再对全员可见。请返回旅行页查看最新作品。",
+        "Some photos are no longer shared with everyone. Return to the trip to see the latest highlights.")
         : say(`出错了。${why(err)}。`, `Something went wrong. ${why(err)}`), () => route());
     }
   }
