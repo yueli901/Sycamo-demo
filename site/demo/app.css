@@ -444,6 +444,34 @@ th { color: var(--soft); font-weight: 500; }
 form.box { background: var(--card); border-radius: 18px; padding: 18px; max-width: 520px; }
 .start { text-align: center; padding: 56px 0 12px; }
 .mark { display: block; width: 84px; height: auto; margin: 0 0 18px; }
+body[data-level="gate"] #view:has(#in) {
+  max-width: 458px;
+  padding-top: clamp(16px, 7vh, 80px);
+  padding-bottom: 60px;
+}
+#view:has(#in) > .mark { margin-inline: auto; }
+#view:has(#in) > h1 { text-align: center; }
+#view:has(#in) .row button { width: 100%; min-height: 46px; justify-content: center; text-align: center; }
+#view:has(#in) details.fold { padding: 0; margin-top: 5px; }
+#view:has(#in) details.fold summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 52px;
+  font-size: 16px;
+  color: var(--ink);
+}
+#view:has(#in) details.fold summary::before {
+  order: 1;
+  color: var(--accent);
+  font-size: 20px;
+}
+#view:has(#in) .box label:first-child { margin-top: 0; }
+#view:has(#in) .box .row { margin-bottom: 0; }
+#view:has(#in) input { font-size: 16px; }
+#view:has(#in) .quiet:empty { display: none; }
+#view:has(#in) #privacy { text-align: center; margin-top: 28px; }
 .start .mark { margin: 0 auto 20px; }
 .opening, .none { display: grid; justify-items: center; gap: 12px; padding: 14vh 0 0; text-align: center; }
 .none { padding: 40px 0 12px; }

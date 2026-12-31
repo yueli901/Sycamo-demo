@@ -637,8 +637,8 @@ const service = () => fetch(ROOT + "service").then(async r => {
 // The privacy notice that the service's settings name, linked wherever someone comes in.
 function notice(s) {
   const box = document.getElementById("privacy");
-  if (box) box.innerHTML = /^https?:\/\//.test(s.privacy || "") ? say(`这个服务如何保存和使用你的数据，请见它的<a href="${esc(s.privacy)}" target="_blank" rel="noopener">隐私说明</a>。`,
-    `How this service stores and uses your data is set out in its <a href="${esc(s.privacy)}" target="_blank" rel="noopener">privacy notice</a>.`) : "";
+  if (box) box.innerHTML = /^https?:\/\//.test(s.privacy || "") ? say(`<a href="${esc(s.privacy)}" target="_blank" rel="noopener">隐私说明</a>`,
+    `<a href="${esc(s.privacy)}" target="_blank" rel="noopener">Privacy notice</a>`) : "";
 }
 // The settings that could not be read are said where the privacy notice goes, with a way to try again.
 const unnoticed = (err, again) => unread(document.getElementById("privacy"), say(`无法加载隐私说明。${cause(err)}。`,
@@ -676,16 +676,16 @@ async function passkeySignIn() {
 }
 // What the service says when a passkey does not sign in or is not made, as the pages tell it.
 const UNKEYED = [
-  [/^registration is closed$/, say("暂未开放注册新账号。", "New accounts can’t be created right now.")],
-  [/^registration is full$/, say("新账号名额已满。", "No more new accounts can be created.")],
-  [/^as many accounts as may be made/, say("今天创建的新账号太多了，请明天再试。", "Too many accounts were created today. Try again tomorrow.")],
-  [/^no account has this passkey$/, say("没有账号使用这个通行密钥，它可能已被移除。", "No account uses this passkey. It may have been removed.")],
+  [/^registration is closed$/, say("暂未开放注册。", "Sign-ups are closed for now.")],
+  [/^registration is full$/, say("新账号名额已满。", "All beta spots are taken.")],
+  [/^as many accounts as may be made/, say("今日注册名额已满，请稍后再试。", "Today’s sign-up limit has been reached. Try again later.")],
+  [/^no account has this passkey$/, say("找不到对应账号，请换一个通行密钥。", "No matching account. Try another passkey.")],
   [/^too many (codes that were not codes|passkey requests)/, say("尝试次数过多，请 10 分钟后再试。", "Too many attempts. Try again in 10 minutes.")],
   [/^name is how the trips you join know you, at most 40 letters$/, say("名字最多可填 40 个字符。", "Enter a name of up to 40 characters.")],
   [/^this passkey is kept already$/, say("这个通行密钥已经添加过了。", "This passkey has already been added.")]];
 // Why a passkey did not sign in or was not made: its prompt was closed, the device holds one of the account's
 // already, the service said why, or the service could not be reached.
-const unkeyed = err => (err.name === "NotAllowedError" ? say("未使用通行密钥。", "The passkey wasn’t used.")
+const unkeyed = err => (err.name === "NotAllowedError" ? say("未完成验证，请重试。", "Verification didn’t finish. Try again.")
   : err.name === "InvalidStateError" ? say("这台设备上已有这个账号的通行密钥。", "This device already has a passkey for this account.")
   : err.status ? (UNKEYED.find(([pattern]) => pattern.test(err.message)) || [null, why(err)])[1]
   : err instanceof TypeError ? say("无法连接到服务。", "Couldn’t reach the service.") : String(err.message || err));
@@ -704,19 +704,19 @@ async function signIn(said = "", code = "") {
     <div class="row"><button type="button" id="passkey">${say("通行密钥登录", "Sign in with a passkey")}</button></div><p id="keymsg" class="quiet" role="status">${esc(said)}</p>
     ${s.register ? `<details class="fold"><summary>${say("创建账号", "Create an account")}</summary><form class="box" id="new">
       <label for="newname">${say("你的名字", "Your name")}</label><input id="newname" name="name" maxlength="40" required autocomplete="nickname">
-      <p class="quiet">${say("同行的人会看到这个名字。下一步会在这台设备上创建通行密钥，以后用面容、指纹或设备密码登录。",
-        "The people in your trips will see this name. Next, you’ll create a passkey on this device, which signs you in with Face ID, Touch ID or your device passcode.")}</p>
+      <p class="quiet">${say("旅伴会看到这个名字。接下来请按设备提示创建通行密钥。",
+        "Your travel companions will see this name. Next, follow the prompts to create a passkey.")}</p>
       <div class="row"><button>${say("创建账号", "Create account")}</button></div><p id="newmsg" class="quiet" role="status"></p></form></details>` : ""}
-    <details class="fold"${code ? " open" : ""}><summary>${say("使用配对码", "Use a code")}</summary>` : ""}<p class="quiet">${s.accounts === false
+    <details class="fold"${code ? " open" : ""}><summary>${say("使用配对码或加入码", "Use a pairing or join code")}</summary>` : ""}<p class="quiet">${s.accounts === false
       ? say("如果你自己搭建了服务，请在服务器上运行 <code>sycamo serve 目录 --add-device 名字</code>，然后在这里输入生成的设备令牌。这台设备会保持登录。",
         "If you host Sycamo yourself, run <code>sycamo serve FOLDER --add-device NAME</code> on your server and enter the device token here. You’ll stay signed in on this device.")
-      : say("用 iPhone 登录过梧桐记？点「设置」里的「在网页上登录」，在这里输入配对码。也可以在已登录的浏览器里点右上角的名字获取配对码。",
-        "Already on iPhone? In Sycamo, go to Settings → Sign in on the web and enter the code here. You can also get a code by selecting your name in a browser where you’re signed in.")}</p>
-    ${s.accounts === false || code ? "" : `<p class="quiet">${say("加入旅行？打开邀请链接、扫描二维码，或输入发起人提供的六位加入码。", "Joining a trip? Open the invitation link, scan the QR code or enter the trip owner’s six-digit code.")}</p>`}
+      : say("在 iPhone 上点「设置」→「在网页上登录」获取配对码。也可以在已登录的网页上点右上角的名字。",
+        "Get a code on your iPhone under Settings → Sign in on the web, or select your name in a browser where you’re signed in.")}</p>
+    ${s.accounts === false || code ? "" : `<p class="quiet">${say("加入旅行请填写发起人提供的六位加入码。", "To join a trip, enter the six-digit code from the trip owner.")}</p>`}
     ${code ? `<p class="quiet">${say("配对码已填好。点“登录”即可在这个浏览器中登录。要登录 iPhone 上的梧桐记 App，请在装有 App 的 iPhone 上用相机扫描配对二维码。",
       "The pairing code is filled in. Select Sign in to sign in on this browser. To sign in to the Sycamo app instead, scan the pairing QR code with the Camera on an iPhone that has the app.")}</p>` : ""}
     <form class="box" id="in"><label for="token">${s.accounts === false ? say("配对码或设备令牌", "Pairing code or device token") : say("配对码、加入码或设备令牌", "Pairing code, join code or device token")}</label><input id="token" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${esc(code)}">
-      ${s.accounts === false ? "" : `<p class="quiet">${say("登录后，这台设备会保持登录状态。", "You’ll stay signed in on this device.")}</p>`}
+      ${s.accounts === false ? "" : `<p class="quiet">${say("此设备会保持登录。", "You’ll stay signed in on this device.")}</p>`}
       <div class="row"><button>${say("登录", "Sign in")}</button></div><p id="msg" class="quiet">${keys ? "" : esc(said)}</p></form>${keys ? "</details>" : ""}<p class="quiet" id="privacy"></p>`;
   if (s.failed) unnoticed(s.failed, () => signIn(said, code)); else notice(s);
   if (keys) {
@@ -1103,18 +1103,36 @@ async function trips() {
       `${unknown.length === 1 ? "A trip" : `${unknown.length} trips`} couldn’t be loaded. ${cause(unknown[0])}`), () => route());
   }
   if (!starts) return;
+  let pendingKey, lastRequest;
   document.getElementById("new").onsubmit = async e => {
     e.preventDefault();
-    const f = new FormData(e.target), members = {};
+    const form = e.currentTarget, button = form.querySelector("button");
+    if (button.disabled) return;
+    const f = new FormData(form), members = {};
     for (const pair of String(f.get("members") || "").split(/[,，]/)) {
       const [k, v] = pair.split("=").map(s => (s || "").trim());
       if (k && v) members[k] = v;
     }
+    const body = {trip: f.get("trip"), title: f.get("title"), city: f.get("city"), zone: f.get("zone") || null, members,
+      lang: EN ? "en" : "zh"};
+    if (accounts()) {
+      const request = JSON.stringify(body);
+      if (request !== lastRequest) pendingKey = packed(crypto.getRandomValues(new Uint8Array(16)));
+      lastRequest = request;
+      body.key = pendingKey;
+    }
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    const message = document.getElementById("msg");
+    message.textContent = say("正在创建…", "Creating…");
     try {
-      const t = await post("trips", {trip: f.get("trip"), title: f.get("title"), city: f.get("city"), zone: f.get("zone") || null, members,
-        lang: EN ? "en" : "zh"});
-      location.hash = "#/trip/" + t.trip;
-    } catch (err) { document.getElementById("msg").textContent = why(err); }
+      const t = await post("trips", body);
+      if (round === paging) location.hash = "#/trip/" + t.trip;
+    } catch (err) {
+      message.textContent = cause(err);
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
   };
 }
 
@@ -3091,8 +3109,8 @@ async function account(box) {
       <td>${d.added ? say(dateOf(d.added) + "登录", "Signed in " + dateOf(d.added)) : ""}${d.scope === "upload" ? `<br><small class="quiet">${say(`仅可向“${esc(titles[d.trip] || d.trip)}”上传原片，有效期至 ${dateOf(d.until)}${d.bytes ? `，已上传 ${sized(d.sent)}，最多 ${sized(d.bytes)}` : ""}`,
         `Can upload originals only to “${esc(titles[d.trip] || d.trip)}”, until ${dateOf(d.until)}.${d.bytes ? ` ${sized(d.sent)} of ${sized(d.bytes)} uploaded.` : ""}`)}</small>` : ""}</td>
       <td><button class="small light" data-forget="${esc(d.name)}">${d.this ? say("退出登录", "Sign out") : say("移除", "Remove")}</button></td></tr>`).join("")}</table></details>
-    ${keys ? `<details id="passkeys"><summary>${say("通行密钥", "Passkeys")} · ${keys.length}</summary><p class="quiet">${say("通行密钥用面容、指纹或设备密码登录，不需要配对码。梧桐记只保存通行密钥的公钥。",
-        "A passkey signs you in with Face ID, Touch ID or your device passcode, with no code needed. Sycamo keeps only the passkey’s public key.")}</p>
+    ${keys ? `<details id="passkeys"><summary>${say("通行密钥", "Passkeys")} · ${keys.length}</summary><p class="quiet">${say("使用通行密钥登录，无需配对码。",
+        "Use a passkey to sign in without a pairing code.")}</p>
       ${keys.length ? `<table id="keys">${keys.map(k => `<tr><td>${esc(k.label || say("通行密钥", "Passkey"))}${k.backed_up ? `<br><small class="quiet">${say("已同步备份", "Backed up")}</small>` : ""}</td>
         <td>${say(dateOf(k.made) + "添加", "Added " + dateOf(k.made))}${k.used ? `<br><small class="quiet">${say(dateOf(k.used) + "使用过", "Last used " + dateOf(k.used))}</small>` : ""}</td>
         <td><button class="small light" data-unkey="${esc(k.id)}">${say("移除", "Remove")}</button></td></tr>`).join("")}</table>` : ""}
@@ -3117,12 +3135,12 @@ async function account(box) {
   if (keys) {
     $("addkey").onclick = async e => {
       e.target.disabled = true;
-      try { await makePasskey({}); return rekey(); } catch (err) { $("keymsg").textContent = unkeyed(err); }
+      try { await makePasskey({}); me = await api("me"); await rekey(); } catch (err) { $("keymsg").textContent = unkeyed(err); }
       e.target.disabled = false;
     };
     if ($("keys")) $("keys").onclick = async e => {
       const button = e.target.closest("[data-unkey]");
-      if (!button || !confirm(say("移除这个通行密钥？移除后，它将不能再登录这个账号。", "Remove this passkey? It will no longer sign in to this account."))) return;
+      if (!button || !confirm(say("移除后将无法用这把通行密钥登录。确定移除？", "Remove this passkey? You won’t be able to sign in with it again."))) return;
       try {
         await post(`passkeys/${encodeURIComponent(button.dataset.unkey)}/remove`);
         return rekey();
