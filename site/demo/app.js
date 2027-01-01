@@ -95,8 +95,6 @@ const PLAIN = [
   [/^no such request$/, "This request is no longer available."],
   [/^role is contributor or viewer$/, "Choose Contributor or Viewer."],
   [/^this device waits for the trip's owner to answer its request$/, "The trip owner hasn’t reviewed your request yet."],
-  [/^you have an account already: an invite to start trips is for someone new$/, "You already have an account. This invitation is for new users only."],
-  [/^name is how the trips you join know you, at most 60 letters$/, "Enter a name of up to 60 characters."],
   [/^the service failed$/, "Something went wrong on the service."],
   [/^the service stopped before the job finished$/, "The service stopped before the task finished."],
   [/^outside the private network$/, "This device is outside the service’s private network."]];
@@ -619,7 +617,7 @@ async function api(path, options = {}) {
   if (r.status === 401) { signIn(); throw new Error(SIGNED_OUT); }
   const kind = r.headers.get("Content-Type") || "";
   const data = kind.startsWith("application/json") && r.status !== 204 ? await r.json() : null;
-  if (!r.ok) throw Object.assign(new Error((data && data.error) || String(r.status)), {status: r.status});
+  if (!r.ok) throw Object.assign(new Error((data && data.error) || String(r.status)), {status: r.status, left: data && data.left});
   return data;
 }
 const send = (path, method, body) => api(path, {method, headers: {"Content-Type": "application/json"}, body: JSON.stringify(body || {})});
@@ -628,8 +626,8 @@ const elsewhere = err => err.status === 409 && /^the day's story changed/.test(e
 const post = (path, body) => send(path, "POST", body);
 
 const enter = (path, body) => fetch(ROOT + path, {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
-// What the service's settings tell anyone before they sign in: whether it keeps accounts, its privacy notice and whether
-// people sign in and register by passkeys.
+// What the service's settings tell anyone before they sign in: whether it keeps accounts, its privacy notice, whether
+// people sign in by passkeys and by email, and whether someone new may register by email.
 const service = () => fetch(ROOT + "service").then(async r => {
   if (r.ok) return r.json();
   throw Object.assign(new Error((await r.json().catch(() => ({}))).error || String(r.status)), {status: r.status});
@@ -649,17 +647,18 @@ const packed = data => btoa(String.fromCharCode(...new Uint8Array(data))).replac
 const unpacked = text => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
 // Whether this browser makes passkeys and the service signs in by them, as GET /v1/service says.
 const passkeyed = s => Boolean(s && s.passkeys && window.PublicKeyCredential && navigator.credentials);
-// A call to the passkeys' routes, which need no token, refused with what the service says.
-async function keyed(path, body) {
-  const r = await enter("passkeys/" + path, body);
+// A call to a route that needs no token, refused with what the service says and, for a wrong code, the tries it has left.
+async function entered(path, body) {
+  const r = await enter(path, body);
   const made = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(made.error || String(r.status)), {status: r.status});
+  if (!r.ok) throw Object.assign(new Error(made.error || String(r.status)), {status: r.status, left: made.left});
   return made;
 }
-// A new passkey made at the browser's prompt from the options the service gives: the account's next, for someone signed
-// in, or for someone new the passkey of a new account under the name given, which signs this browser in.
-async function makePasskey(body) {
-  const o = await keyed("register/options", body);
+// A call to the passkeys' routes.
+const keyed = (path, body) => entered("passkeys/" + path, body);
+// The next passkey of the account signed in, made at the browser's prompt from the options the service gives.
+async function makePasskey() {
+  const o = await keyed("register/options", {});
   const made = await navigator.credentials.create({publicKey: {...o, challenge: unpacked(o.challenge), user: {...o.user, id: unpacked(o.user.id)},
     excludeCredentials: o.excludeCredentials.map(c => ({...c, id: unpacked(c.id)}))}});
   return keyed("register", {challenge: o.challenge, id: packed(made.rawId), clientDataJSON: packed(made.response.clientDataJSON),
@@ -676,13 +675,10 @@ async function passkeySignIn() {
 }
 // What the service says when a passkey does not sign in or is not made, as the pages tell it.
 const UNKEYED = [
-  [/^registration is closed$/, say("暂未开放注册。", "Sign-ups are closed for now.")],
-  [/^registration is full$/, say("新账号名额已满。", "All beta spots are taken.")],
-  [/^as many accounts as may be made/, say("今日注册名额已满，请稍后再试。", "Today’s sign-up limit has been reached. Try again later.")],
   [/^no account has this passkey$/, say("找不到对应账号，请换一个通行密钥。", "No matching account. Try another passkey.")],
   [/^too many (codes that were not codes|passkey requests)/, say("尝试次数过多，请 10 分钟后再试。", "Too many attempts. Try again in 10 minutes.")],
-  [/^name is how the trips you join know you, at most 40 letters$/, say("名字最多可填 40 个字符。", "Enter a name of up to 40 characters.")],
-  [/^this passkey is kept already$/, say("这个通行密钥已经添加过了。", "This passkey has already been added.")]];
+  [/^this passkey is kept already$/, say("这个通行密钥已经添加过了。", "This passkey has already been added.")],
+  [/^sign in first to add a passkey$/, say("请先登录再添加通行密钥。", "Sign in first to add a passkey.")]];
 // Why a passkey did not sign in or was not made: its prompt was closed, the device holds one of the account's
 // already, the service said why, or the service could not be reached.
 const unkeyed = err => (err.name === "NotAllowedError" ? say("未完成验证，请重试。", "Verification didn’t finish. Try again.")
@@ -690,75 +686,246 @@ const unkeyed = err => (err.name === "NotAllowedError" ? say("未完成验证，
   : err.status ? (UNKEYED.find(([pattern]) => pattern.test(err.message)) || [null, why(err)])[1]
   : err instanceof TypeError ? say("无法连接到服务。", "Couldn’t reach the service.") : String(err.message || err));
 
-// Signing in, by a passkey, by a pairing code that another device of the person made, by a device's token, or by an
-// invite link or a trip's join code given here, and while the service lets someone new register, by a new account's
-// passkey. A household's service lets a device in by the token its command line gives, and one with accounts by a
-// passkey, an invite or a pairing code, and its command line gives no token. A pairing link opened in a browser fills
-// its code in, and signs in only when asked, as the code may be meant for an iPhone that lacks the app.
-async function signIn(said = "", code = "") {
-  me = null;
-  document.getElementById("who").textContent = "";
-  const s = await service().catch(failed => ({failed})), keys = passkeyed(s);
-  canvas({level: "gate"});
-  view.innerHTML = `<img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${say("登录", "Sign in")}</h1>${keys ? `
-    <div class="row"><button type="button" id="passkey">${say("通行密钥登录", "Sign in with a passkey")}</button></div><p id="keymsg" class="quiet" role="status">${esc(said)}</p>
-    ${s.register ? `<details class="fold"><summary>${say("创建账号", "Create an account")}</summary><form class="box" id="new">
-      <label for="newname">${say("你的名字", "Your name")}</label><input id="newname" name="name" maxlength="40" required autocomplete="nickname">
-      <p class="quiet">${say("旅伴会看到这个名字。接下来请按设备提示创建通行密钥。",
-        "Your travel companions will see this name. Next, follow the prompts to create a passkey.")}</p>
-      <div class="row"><button>${say("创建账号", "Create account")}</button></div><p id="newmsg" class="quiet" role="status"></p></form></details>` : ""}
-    <details class="fold"${code ? " open" : ""}><summary>${say("使用配对码或加入码", "Use a pairing or join code")}</summary>` : ""}<p class="quiet">${s.accounts === false
-      ? say("如果你自己搭建了服务，请在服务器上运行 <code>sycamo serve 目录 --add-device 名字</code>，然后在这里输入生成的设备令牌。这台设备会保持登录。",
-        "If you host Sycamo yourself, run <code>sycamo serve FOLDER --add-device NAME</code> on your server and enter the device token here. You’ll stay signed in on this device.")
-      : say("在 iPhone 上点「设置」→「在网页上登录」获取配对码。也可以在已登录的网页上点右上角的名字。",
-        "Get a code on your iPhone under Settings → Sign in on the web, or select your name in a browser where you’re signed in.")}</p>
-    ${s.accounts === false || code ? "" : `<p class="quiet">${say("加入旅行请填写发起人提供的六位加入码。", "To join a trip, enter the six-digit code from the trip owner.")}</p>`}
-    ${code ? `<p class="quiet">${say("配对码已填好。点“登录”即可在这个浏览器中登录。要登录 iPhone 上的梧桐记 App，请在装有 App 的 iPhone 上用相机扫描配对二维码。",
-      "The pairing code is filled in. Select Sign in to sign in on this browser. To sign in to the Sycamo app instead, scan the pairing QR code with the Camera on an iPhone that has the app.")}</p>` : ""}
-    <form class="box" id="in"><label for="token">${s.accounts === false ? say("配对码或设备令牌", "Pairing code or device token") : say("配对码、加入码或设备令牌", "Pairing code, join code or device token")}</label><input id="token" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${esc(code)}">
-      ${s.accounts === false ? "" : `<p class="quiet">${say("此设备会保持登录。", "You’ll stay signed in on this device.")}</p>`}
-      <div class="row"><button>${say("登录", "Sign in")}</button></div><p id="msg" class="quiet">${keys ? "" : esc(said)}</p></form>${keys ? "</details>" : ""}<p class="quiet" id="privacy"></p>`;
-  if (s.failed) unnoticed(s.failed, () => signIn(said, code)); else notice(s);
-  if (keys) {
-    document.getElementById("passkey").onclick = async e => {
-      e.target.disabled = true;
-      try {
-        await passkeySignIn();
-        if (location.hash.startsWith("#/pair/")) history.replaceState(null, "", "#/");
-        return route();
-      } catch (err) { document.getElementById("keymsg").textContent = unkeyed(err); }
-      e.target.disabled = false;
-    };
-    if (s.register) document.getElementById("new").onsubmit = async e => {
+// What the service says when a code sent by email is not sent, does not sign in, makes no account or is not added, as
+// the pages tell it.
+const UNMAILED = [
+  [/^registration is closed$/, say("暂未开放注册。", "Sign-ups are closed for now.")],
+  [/^registration is full$/, say("新账号名额已满。", "All beta spots are taken.")],
+  [/^as many accounts as may be made/, say("今日注册名额已满，请稍后再试。", "Today’s sign-up limit has been reached. Try again later.")],
+  [/^name is how the trips you join know you, at most 40 letters$/, say("名字最多可填 40 个字符。", "Enter a name of up to 40 characters.")],
+  [/^email is an address such as/, say("请输入有效的邮箱地址。", "Enter a valid email address.")],
+  [/^wait a minute before asking for another code$/, say("请稍等一分钟再获取验证码。", "Wait a minute before asking for another code.")],
+  [/^too many codes for this address/, say("这个邮箱获取验证码的次数过多，请稍后再试。", "Too many codes for this email. Try again later.")],
+  [/^too many codes from this network/, say("当前网络获取验证码的次数过多，请稍后再试。", "Too many codes from this network. Try again later.")],
+  [/^the service sends no more codes today/, say("今天的验证码已发完，请明天再试。", "No more codes can be sent today. Try again tomorrow.")],
+  [/^the code could not be sent/, say("验证码发送失败，请重试。", "The code couldn’t be sent. Try again.")],
+  [/^no such code, or its time is up/, say("验证码已过期，请重新获取。", "This code has expired. Get a new one.")],
+  [/^code is the six digits/, say("请输入 6 位数字验证码。", "Enter the 6-digit code.")],
+  [/^another account uses this email$/, say("这个邮箱已用于另一个账号。", "Another account uses this email.")]];
+// Why a code sent by email was not sent or did not sign in: a wrong code, with the tries it has left, what else the
+// service said, as for a passkey, or that the service could not be reached.
+const unmailed = err => (err.message === "wrong code" ? (err.left ? say(`验证码不正确，还可以再试 ${err.left} 次。`, `That code isn’t right. ${many(err.left, "try", "tries")} left.`)
+    : say("验证码不正确，请重新获取。", "That code isn’t right. Get a new one."))
+  : err.status ? ([...UNMAILED, ...UNKEYED].find(([pattern]) => pattern.test(err.message)) || [null, why(err)])[1]
+  : err instanceof TypeError ? say("无法连接到服务。", "Couldn’t reach the service.") : String(err.message || err));
+// A button's work, the button held while it runs, with why it failed said in msg.
+async function tried(button, msg, work) {
+  button.disabled = true;
+  msg.textContent = "";
+  try { await work(); } catch (err) { msg.textContent = unmailed(err); }
+  if (button.isConnected) button.disabled = false;
+}
+// The two steps of a code sent by email, drawn into form: the address, then the six digits sent to it, with the address
+// they went to, a way to change it, where to look for a code that did not come and Resend, which waits out the minute
+// the service asks for. done takes the address and the digits typed, and why a step failed is said in msg.
+function emailed(form, msg, done, address = "") {
+  let timer = 0;
+  const ask = () => {
+    clearInterval(timer);
+    form.innerHTML = `<label for="mailto">${say("邮箱", "Email")}</label><input id="mailto" type="email" autocomplete="email" maxlength="254" required
+        spellcheck="false" autocapitalize="off" value="${esc(address)}"><div class="row"><button>${say("继续", "Continue")}</button></div>`;
+    form.onsubmit = e => {
       e.preventDefault();
-      const button = e.target.querySelector("button");
-      button.disabled = true;
-      try {
-        await makePasskey({name: document.getElementById("newname").value.trim()});
-        if (location.hash.startsWith("#/pair/")) history.replaceState(null, "", "#/");
-        return route();
-      } catch (err) { document.getElementById("newmsg").textContent = unkeyed(err); }
-      button.disabled = false;
+      address = byId("mailto").value.trim();
+      tried(form.querySelector("button"), msg, start);
     };
-  }
-  document.getElementById("in").onsubmit = async e => {
-    e.preventDefault();
-    const given = document.getElementById("token").value.trim(), msg = document.getElementById("msg");
-    const invite = given.match(/#\/join\/([\w-]+)/);
-    if (invite) { location.hash = "#/join/" + invite[1]; return; }
-    if (SIX.test(digitsOf(given))) { location.hash = "#/join/" + digitsOf(given); return; }
-    const code = given.replace(/[\s-]/g, "").toUpperCase(), paired = PAIRED.test(code);
+  };
+  const start = async () => coded((await entered("email/start", {email: address, lang: EN ? "en" : "zh"})).wait || 60);
+  const coded = wait => {
+    form.innerHTML = `<p class="quiet mailbox">${say(`验证码已发送至 <b>${esc(address)}</b>`, `Code sent to <b>${esc(address)}</b>`)}
+        <button type="button" class="small light" id="mailchange">${say("更换邮箱", "Change email")}</button></p>
+      <p class="quiet">${say("没收到？请查看垃圾邮件。", "Didn’t get it? Check your spam folder.")}</p>
+      <label for="mailcode">${say("验证码", "Code")}</label><input id="mailcode" class="digits" inputmode="numeric" autocomplete="one-time-code" maxlength="6"
+        required spellcheck="false"><div class="row"><button id="mailgo">${say("继续", "Continue")}</button></div>
+      <div class="row"><button type="button" class="light" id="mailagain" disabled></button></div>`;
+    const again = byId("mailagain"), until = Date.now() + wait * 1000;
+    const tick = () => {
+      const left = Math.ceil((until - Date.now()) / 1000);
+      if (left <= 0 || !again.isConnected) clearInterval(timer);
+      again.disabled = left > 0;
+      again.textContent = left > 0 ? say(`重新发送（${left} 秒）`, `Resend in ${left} s`) : say("重新发送", "Resend");
+    };
+    clearInterval(timer);
+    timer = setInterval(tick, 1000);
+    tick();
+    byId("mailchange").onclick = () => { msg.textContent = ""; ask(); byId("mailto").focus(); };
+    again.onclick = () => tried(again, msg, async () => { await start(); msg.textContent = say("新的验证码已发送。", "A new code is on its way."); });
+    form.onsubmit = e => {
+      e.preventDefault();
+      const code = digitsOf(byId("mailcode").value);
+      if (!SIX.test(code)) { msg.textContent = say("请输入 6 位数字验证码。", "Enter the 6-digit code."); return; }
+      tried(byId("mailgo"), msg, () => done(address, code));
+    };
+    byId("mailcode").focus();
+  };
+  ask();
+}
+
+// Why there is no code for a phone to scan: as many were asked for from this network as may be, the service said why
+// otherwise, or it could not be reached.
+const unscanned = err => (/^too many sign-in codes from this network/.test(err.message)
+  ? say("这个网络获取登录二维码的次数过多，请稍后再试。", "Too many sign-in codes from this network. Try again later.")
+  : err.status ? why(err) : say("无法连接到服务。", "Couldn’t reach the service."));
+// Signing in by the phone, in panel: the QR code of the link of a code the service gives, which the app's scanner reads,
+// and how it stands, asked every few seconds, as many as the service says, while the page is in view. A code scanned
+// says so until the phone answers, and one the phone approves has signed this browser in, which signedIn goes on from.
+// A code whose time is up gives way to a new one by itself, and one cancelled on the phone, or none to be had, to a new
+// one when asked.
+function scanning(panel, signedIn) {
+  const box = panel.querySelector(".qrbox"), msg = panel.querySelector("[role=status]"), again = panel.querySelector(".row");
+  // A page left alone shows six codes, the first and five after it, about twelve minutes, then waits to be asked for
+  // another, so that it does not use up what its network may start in an hour.
+  let key = null, ends = 0, wait = 2000, seen = false, held = false, busy = false, timer = 0, shown = 0;
+  const live = () => panel.isConnected, viewed = () => document.visibilityState === "visible";
+  const hold = text => {
+    key = null;
+    held = true;
+    panel.classList.remove("scanned");
+    box.innerHTML = "";
+    msg.textContent = text;
+    again.hidden = false;
+  };
+  const step = async () => {
+    clearTimeout(timer);
+    if (busy || held || !live() || !viewed()) return;
+    busy = true;
+    const given = Date.now() < ends ? key : null;
     try {
-      let r = await enter(paired ? "pair" : "session", paired ? {code} : {token: given});
-      // A code made for a phone or a computer gives its token rather than a cookie, which signs this browser in all the same.
-      const made = paired && r.ok ? await r.json() : null;
-      if (made && made.token) r = await enter("session", {token: made.token});
-      if (r.ok) {
-        if (location.hash.startsWith("#/pair/")) history.replaceState(null, "", "#/");
-        return route();
+      if (!given) {
+        if (shown >= 6) return hold(say("二维码已过期。", "This code has expired."));
+        shown += 1;
+        const made = await entered("qr/start", {});
+        if (!live()) return;
+        [key, ends, wait, seen] = [made.poll, Date.now() + (made.until || 120) * 1000, (made.wait || 2) * 1000, false];
+        panel.classList.remove("scanned");
+        box.innerHTML = drawn(location.origin + location.pathname + "#/signin/" + made.code, say("登录二维码", "Sign-in QR code"));
+        msg.textContent = "";
+      } else {
+        const r = await enter("qr/poll", {poll: given});
+        if (!live() || given !== key) return;
+        if (r.status === 200) return signedIn();
+        // A code scanned and gone well before its time is up was declined on the phone, as one goes by itself only as
+        // its time is up, which the page's clock may put a few seconds later. One gone otherwise, as a code is that a
+        // restart of the service forgot, gives way to a new one.
+        if (r.status === 404 && seen && Date.now() < ends - 5000) return hold(say("已在手机上取消。", "Cancelled on your phone."));
+        if (r.status === 404) key = null;
+        else if (r.status === 202 && (await r.json()).state === "scanned" && !seen) {
+          seen = true;
+          panel.classList.add("scanned");
+          msg.textContent = say("已扫码，请在手机上确认。", "Scanned. Confirm on your phone.");
+        }
       }
+    } catch (err) {
+      if (!given && live()) return hold(unscanned(err));
+    } finally {
+      busy = false;
+    }
+    if (live() && !held) timer = setTimeout(step, key ? wait : 0);
+  };
+  again.querySelector("button").onclick = () => {
+    held = false;
+    shown = 0;
+    again.hidden = true;
+    msg.textContent = "";
+    step();
+  };
+  const woke = () => (!live() ? document.removeEventListener("visibilitychange", woke) : viewed() ? step() : clearTimeout(timer));
+  document.addEventListener("visibilitychange", woke);
+  step();
+}
+
+// The address of the join page that shows the sign-in in its place, whose join goes on once someone signs in there.
+let rejoin = null;
+// Signing in. With email, by a code sent to the person's address, which alone makes an account for someone new, while
+// the service lets them register, and under Other ways to sign in by a passkey or by a pairing code that another device
+// of the person made. Without it, by a passkey an account keeps, and under Other ways by a pairing code, which is the
+// only way when the service has no passkeys either. Beside them, with accounts, by the phone, which scans the QR code
+// the page shows. A household's service lets a device in by the token its command line gives. A pairing link opened in
+// a browser fills its code in and opens the fold, and signs in only when asked, as the code may be meant for an iPhone
+// that lacks the app. Joining a trip is a page of its own, linked apart, which shows this sign-in in its place to
+// someone not signed in, under the heading joins gives, and says whether the join then carries on by itself, with the
+// code joins gives, or asks for the join code.
+async function signIn(said = "", code = "", joins = null) {
+  me = null;
+  rejoin = joins ? location.hash : null;
+  document.getElementById("who").textContent = "";
+  const s = await service().catch(failed => ({failed})), keys = passkeyed(s), mails = Boolean(s.email), household = s.accounts === false;
+  const heading = joins ? joins.title : mails && s.register ? say("登录或注册", "Sign in or create an account") : say("登录", "Sign in");
+  const first = mails && s.register ? say("请先登录或注册", "Sign in or create an account first") : say("请先登录", "Sign in first");
+  const lede = !joins ? "" : `<p class="quiet centred">${joins.code ? say(`${first}，之后会自动申请加入。发起人同意后，你就可以查看这趟旅行。`,
+    `${first}, and your request to join is sent right after. You’ll have access once the trip owner approves.`)
+    : say(`${first}，然后输入发起人提供的六位加入码。`, `${first}, then enter the six-digit code from the trip owner.`)}</p>`;
+  canvas({level: "gate"});
+  const passkey = keys ? `<div class="row"><button type="button" id="passkey"${mails ? ` class="light"` : ""}>${say("通行密钥登录", "Sign in with a passkey")}</button></div>
+    <p id="keymsg" class="quiet" role="status">${mails ? "" : esc(said)}</p>` : "";
+  const pairing = `<form class="box" id="in"><label for="token">${say("配对码", "Pairing code")}</label><input id="token" autocomplete="off" autocapitalize="characters" spellcheck="false" value="${esc(code)}">
+      <p class="quiet">${code ? say("配对码已填好。点“登录”即可在这个浏览器中登录。要登录 iPhone 上的梧桐记 App，请在装有 App 的 iPhone 上打开这个链接。",
+        "The pairing code is filled in. Select Sign in to sign in on this browser. To sign in to the Sycamo app instead, open this link on an iPhone that has the app.")
+        : say("在已登录的网页上点右上角的名字，获取配对码。", "In a browser where you’re signed in, select your name at the top right to get a code.")}</p>
+      <div class="row"><button>${say("登录", "Sign in")}</button></div><p id="msg" class="quiet" role="status">${mails || keys ? "" : esc(said)}</p></form>`;
+  const scan = s.qr ? `<section class="scan" id="scan" aria-labelledby="scantitle"><h2 id="scantitle">${say("手机扫码登录", "Scan with your phone")}</h2>
+      <div class="qrbox"></div><p class="quiet">${say("打开梧桐记 App，在「设置」里点「扫码登录网页」，扫描这个二维码。",
+        "Open Sycamo on your iPhone, tap Sign in on the web in Settings, and scan this code.")}</p>
+      <p class="quiet" role="status"></p><div class="row" hidden><button type="button" class="light">${say("获取新二维码", "Get a new code")}</button></div></section>` : "";
+  view.innerHTML = household ? `<img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${say("登录", "Sign in")}</h1>
+    <p class="quiet">${say("如果你自己搭建了服务，请在服务器上运行 <code>sycamo serve 目录 --add-device 名字</code>，然后在这里输入生成的设备令牌。这台设备会保持登录。",
+      "If you host Sycamo yourself, run <code>sycamo serve FOLDER --add-device NAME</code> on your server and enter the device token here. You’ll stay signed in on this device.")}</p>
+    <form class="box" id="in"><label for="token">${say("设备令牌", "Device token")}</label><input id="token" autocomplete="off" spellcheck="false">
+      <div class="row"><button>${say("登录", "Sign in")}</button></div><p id="msg" class="quiet" role="status">${esc(said)}</p></form><p class="quiet" id="privacy"></p>`
+    : `<img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${heading}</h1>${lede}
+    <div class="doors"><div>${mails ? `<form class="box" id="mailin"></form><p id="mailmsg" class="quiet" role="status">${esc(said)}</p>` : passkey}
+    ${mails || keys ? `<details class="fold"${code ? " open" : ""}><summary>${say("其他登录方式", "Other ways to sign in")}</summary>${mails ? passkey : ""}${pairing}</details>` : pairing}</div>
+    ${scan}</div>${joins ? "" : `<p class="quiet centred"><a href="#/join">${say("加入旅行", "Join a trip")}</a></p>`}<p class="quiet" id="privacy"></p>`;
+  if (s.failed) unnoticed(s.failed, () => signIn(said, code, joins)); else notice(s);
+  const signedIn = () => {
+    if (location.hash.startsWith("#/pair/")) history.replaceState(null, "", "#/");
+    return route();
+  };
+  if (scan) scanning(byId("scan"), signedIn);
+  // Someone new gives the name the people in their trips see, and the same code then makes their account. A code whose
+  // time ran out meanwhile is asked for again from the address.
+  const newcomer = (address, given) => {
+    const form = byId("mailin"), msg = byId("mailmsg");
+    view.querySelector("h1").textContent = say("创建账号", "Create your account");
+    form.innerHTML = `<label for="newname">${say("你的名字", "Your name")}</label><input id="newname" maxlength="40" required autocomplete="nickname">
+      <p class="quiet">${say("旅伴会看到这个名字。", "Your travel companions will see this name.")}</p><div class="row"><button>${say("创建账号", "Create account")}</button></div>`;
+    form.onsubmit = e => {
+      e.preventDefault();
+      tried(form.querySelector("button"), msg, async () => {
+        try {
+          await entered("email/verify", {email: address, code: given, kind: "browser", name: byId("newname").value.trim()});
+        } catch (err) {
+          if (err.status === 404) { view.querySelector("h1").textContent = heading; emailed(form, msg, verified, address); }
+          throw err;
+        }
+        return signedIn();
+      });
+    };
+    byId("newname").focus();
+  };
+  const verified = async (address, given) => ((await entered("email/verify", {email: address, code: given, kind: "browser"})).person
+    ? signedIn() : newcomer(address, given));
+  if (mails) emailed(byId("mailin"), byId("mailmsg"), verified);
+  if (keys) byId("passkey").onclick = async e => {
+    e.target.disabled = true;
+    try {
+      await passkeySignIn();
+      return signedIn();
+    } catch (err) { byId("keymsg").textContent = unkeyed(err); }
+    e.target.disabled = false;
+  };
+  byId("in").onsubmit = async e => {
+    e.preventDefault();
+    const msg = byId("msg"), given = byId("token").value.trim(), paired = given.normalize("NFKC").replace(/[\s\u2010-\u2015-]/g, "").toUpperCase();
+    if (!household && !PAIRED.test(paired)) { msg.textContent = say("配对码是 10 位字母和数字。", "A pairing code has 10 letters and digits."); return; }
+    try {
+      let r = await enter(household ? "session" : "pair", household ? {token: given} : {code: paired});
+      // A code made for a phone or a computer gives its token rather than a cookie, which signs this browser in all the same.
+      const made = !household && r.ok ? await r.json() : null;
+      if (made && made.token) r = await enter("session", {token: made.token});
+      if (r.ok) return signedIn();
       msg.textContent = r.status === 429 ? say("尝试次数过多，请 10 分钟后再试", "Too many attempts. Try again in 10 minutes.")
-        : paired ? say("配对码有误或已过期，有效期为 10 分钟", "The pairing code is incorrect or has expired. Codes are valid for 10 minutes.")
+        : !household ? say("配对码有误或已过期，有效期为 10 分钟", "The pairing code is incorrect or has expired. Codes are valid for 10 minutes.")
         : r.status === 401 ? say("设备令牌有误", "Invalid device token.") : say(`登录失败（${r.status}）`, `Couldn’t sign in (${r.status}).`);
     } catch { msg.textContent = say("无法连接到服务", "Couldn’t reach the service."); }
   };
@@ -775,19 +942,17 @@ const JOINING = [
   [/^too many codes that were not codes: try again in ten minutes$/, say("尝试次数过多，请 10 分钟后再试。", "Too many attempts. Try again in 10 minutes.")],
   [/^the trip has as many requests waiting as it may: try again once its owner has answered them$/, say("等待加入的人太多了，请等发起人处理后再试。",
     "This trip has too many pending requests. Try again once the trip owner has reviewed them.")],
-  [/^you have an account already: an invite to start trips is for someone new$/, say("你已经有账号了。这个邀请仅供新用户使用。",
-    "You already have an account. This invitation is for new users only.")],
-  [/^name is how the trips you join know you, at most 60 letters$/, say("名字最多可填 60 个字符。", "Enter a name of up to 60 characters.")]];
+  [/^sign in first to join a trip$/, say("请先登录再加入旅行。", "Sign in first to join a trip.")]];
 const joining = text => (JOINING.find(([pattern]) => pattern.test(text)) || [null, EN ? plain(text) : text])[1];
 
-// A request to join a trip from a form that holds the name of someone new and, unless it came by an invite link whose
-// code is given, the digits of a join code. A request goes to the page that waits on it, and someone let in at once, by
-// an invite made before links asked, to the trip.
+// A request of the person signed in to join a trip, from a form that holds, unless it came by an invite link whose code
+// is given, the digits of a join code. A request goes to the page that waits on it, and someone let in at once, by an
+// invite made before links asked, to the trip.
 async function joinBy(form, msg, code) {
   const f = new FormData(form), typed = f.has("code"), given = typed ? digitsOf(f.get("code")) : code;
   if (typed && !SIX.test(given)) { msg.textContent = say("请输入六位数字加入码。", "Enter the six-digit join code."); return; }
   try {
-    const r = await enter("join", {code: given, name: f.has("name") ? String(f.get("name")).trim() : undefined, kind: "browser"});
+    const r = await enter("join", {code: given});
     const made = await r.json().catch(() => ({}));
     if (r.ok) { history.replaceState(null, "", r.status === 202 ? "#/wait/" + made.id : made.trip ? "#/trip/" + made.trip : "#/"); return route(); }
     msg.textContent = joining(made.error || String(r.status));
@@ -795,14 +960,15 @@ async function joinBy(form, msg, code) {
 }
 
 // Joining a trip, by an invite link opened with its code in the page's address, or by a join code typed on the page,
-// last, since it changes each minute. Someone new asks under the name they give and someone signed in with the account
-// they have, and the organiser lets them in. The code leaves the page's address once it is spent, and a device that
-// waits on its request goes back to it.
+// last, since it changes each minute. Someone not signed in signs in first, by the sign-in that makes an account for
+// someone new, which keeps the page's address and comes back to it, and the join then goes on by itself with the code
+// the address gave. A person asks with the account they have, and the organiser lets them in. The code leaves the
+// page's address once it is spent, and a device that waits on its request goes back to it.
 async function join(code = "") {
   const typed = !code || SIX.test(code), title = typed ? say("加入旅行", "Join a trip") : say("你收到了一份邀请", "You’re invited");
   const r = await fetch(ROOT + "me", {credentials: "same-origin"}).catch(err => err);
   // Whether someone is signed in cannot be told when no answer came, or the service failed, which the page says, with
-  // a way to try again, rather than take them for someone new.
+  // a way to try again, rather than take them for someone signed out.
   if (r instanceof Error || r.status >= 500) {
     canvas({level: "gate"});
     view.innerHTML = `<div class="start"><img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${title}</h1>
@@ -812,31 +978,35 @@ async function join(code = "") {
   }
   const who = r.ok ? await r.json() : null, known = Boolean(who && who.person && (who.scope || "all") === "all");
   if (who && who.request) { history.replaceState(null, "", "#/wait/" + who.request); return route(); }
-  me = known ? who : null;
-  document.getElementById("who").textContent = known ? who.name : "";
-  // Someone with an account and no device signed in here signs in by a passkey, and then asks with that account.
-  const s = known ? null : await service().catch(() => null), keys = passkeyed(s);
+  if (!who) return signIn("", "", {title, code});
+  // A device that joins nothing, as a household's, goes to the trips it has.
+  if (!known) { history.replaceState(null, "", "#/"); return route(); }
+  me = who;
+  document.getElementById("who").textContent = who.name;
   canvas({level: "gate"});
   view.innerHTML = `<div class="start"><img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${title}</h1>
-      <p class="quiet">${known ? say(`你将以 ${esc(who.name)} 的身份申请加入。发起人同意后，你就可以查看这趟旅行。`, `Request to join as ${esc(who.name)}. You’ll have access once the trip owner approves.`)
-        : say("输入名字，申请加入旅行。发起人同意后，这趟旅行的成员就能看到这个名字。你会在这个浏览器中保持登录。",
-          "Enter the name everyone in the trip will see, and ask to join. Once the trip owner approves, you’ll be in. You’ll stay signed in on this browser.")}</p></div>
-    <form class="box centred" id="join">${known ? "" : `<label>${say("你的名字", "Your name")}</label><input name="name" maxlength="60" required autocomplete="nickname">`}
-      ${typed ? `<label>${say("六位加入码（由发起人提供，每分钟更新）", "Six-digit code from the trip owner (changes every minute)")}</label>
+      <p class="quiet">${say(`你将以 ${esc(who.name)} 的身份申请加入。发起人同意后，你就可以查看这趟旅行。`, `Request to join as ${esc(who.name)}. You’ll have access once the trip owner approves.`)}</p></div>
+    <form class="box centred" id="join">${typed ? `<label>${say("六位加入码（由发起人提供，每分钟更新）", "Six-digit code from the trip owner (changes every minute)")}</label>
         <input name="code" class="digits" inputmode="numeric" maxlength="7" required autocomplete="off" spellcheck="false" value="${esc(code)}">` : ""}
-      <div class="row"><button>${say("申请加入", "Ask to join")}</button>${keys ? `<button type="button" class="light" id="passkey">${say("通行密钥登录", "Sign in with a passkey")}</button>` : ""}</div>
-      <p id="msg" class="quiet"></p></form><p class="quiet centred" id="privacy"></p>`;
+      <div class="row"><button>${say("申请加入", "Ask to join")}</button></div><p id="msg" class="quiet"></p></form><p class="quiet centred" id="privacy"></p>`;
   const settings = () => service().then(notice, err => unnoticed(err, settings));
   settings();
-  document.getElementById("join").onsubmit = e => { e.preventDefault(); joinBy(e.target, document.getElementById("msg"), code); };
-  if (keys) document.getElementById("passkey").onclick = async e => {
-    e.target.disabled = true;
-    try {
-      await passkeySignIn();
-      return join(code);
-    } catch (err) { document.getElementById("msg").textContent = unkeyed(err); }
-    e.target.disabled = false;
-  };
+  const form = document.getElementById("join"), msg = document.getElementById("msg"), button = form.querySelector("button");
+  form.onsubmit = e => { e.preventDefault(); joinBy(form, msg, code); };
+  const carried = code && rejoin === location.hash;
+  rejoin = null;
+  if (!carried) return;
+  button.disabled = true;
+  await joinBy(form, msg, code);
+  if (button.isConnected) button.disabled = false;
+}
+
+// The link of a code to scan opened in a browser, as a phone's Camera opens it, which signs this browser in to nothing
+// and says where the code is read.
+function scanLink() {
+  canvas({level: "gate"});
+  view.innerHTML = `<div class="start"><img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${say("手机扫码登录", "Scan with your phone")}</h1>
+    <p class="quiet">${say("请用梧桐记 App 扫描网页上的二维码。", "Scan the code on the web page with the Sycamo app.")}</p></div>`;
 }
 
 // A time of today by the clock, and of another day with its date.
@@ -1047,7 +1217,7 @@ async function trips() {
   const faces = found.map((f, i) => pick(f, i, false)), wides = found.map((f, i) => pick(f, i, true));
   const unknown = faces.filter(f => f instanceof Error);
   if (unknown.some(err => err.message === SIGNED_OUT)) return;
-  // With accounts the service names each trip, and a person starts as many as the invite they came in by allows.
+  // With accounts the service names each trip, and a person starts as many as their account allows.
   const starts = !accounts() || list.filter(t => t.role === "owner").length < me.trips;
   const began = list.map((t, i) => (found[i] && !(found[i] instanceof Error) && found[i].dates[0]) || (t.created || "").slice(0, 10));
   const order = list.map((t, i) => i).sort((a, b) => began[b].localeCompare(began[a]));
@@ -3097,13 +3267,17 @@ async function build(name, date) {
 
 async function account(box) {
   const [devices, list, s] = await Promise.all([api("devices"), api("trips"), service().catch(() => null)]);
-  const keys = passkeyed(s) ? await api("passkeys") : null;
+  const keys = passkeyed(s) ? await api("passkeys") : null, mails = Boolean(s && s.email);
   const titles = Object.fromEntries(list.map(t => [t.trip, t.title])), ours = list.filter(t => t.role !== "viewer");
   const always = () => me.faces ? say("取消对所有旅行的统一授权", "Stop agreeing for every trip") : say("对我参加的所有旅行统一授权", "Agree for every trip I’m in");
   box.innerHTML = `<p class="who">${esc(me.name)}</p>
+    ${mails ? `<h2>${say("邮箱", "Email")}</h2><div class="row"><span class="mailbox">${esc(me.email || "")}</span><button class="small light" id="mailedit">${me.email
+        ? say("更换邮箱", "Change email") : say("添加邮箱", "Add email")}</button></div>
+      ${me.email ? "" : `<p class="quiet">${say("添加后可用邮箱验证码登录。", "Add an email to sign in with a code.")}</p>`}
+      <form class="box" id="mailform" hidden></form><p class="quiet" id="mailnote" role="status"></p>` : ""}
     <h2>${say("在其他设备上登录", "Sign in on another device")}</h2><p class="quiet">${say("配对码 10 分钟内有效，只能使用一次。",
       "Each code works once and expires in 10 minutes.")}</p>
-    <div class="row" id="pairs"><button class="light" data-pair="browser">${say("获取其他浏览器的配对码", "Get a code for another browser")}</button><button class="light" data-pair="phone">${say("获取 iPhone 的配对码", "Get a code for iPhone")}</button></div>
+    <div class="row" id="pairs"><button class="light" data-pair="browser">${say("获取其他浏览器的配对码", "Get a code for another browser")}</button></div>
     <div id="paired" role="status"></div>
     <details><summary>${say("已登录的设备", "Signed-in devices")} · ${devices.length}</summary><table id="devices">${devices.map(d => `<tr><td>${KIND[d.kind] || esc(d.kind)}${d.this ? say("（当前设备）", " (this device)") : ""}</td>
       <td>${d.added ? say(dateOf(d.added) + "登录", "Signed in " + dateOf(d.added)) : ""}${d.scope === "upload" ? `<br><small class="quiet">${say(`仅可向“${esc(titles[d.trip] || d.trip)}”上传原片，有效期至 ${dateOf(d.until)}${d.bytes ? `，已上传 ${sized(d.sent)}，最多 ${sized(d.bytes)}` : ""}`,
@@ -3132,10 +3306,22 @@ async function account(box) {
   const shown = (code, line) => `<p class="code">${code.slice(0, 5)} ${code.slice(5)}</p><p class="quiet">${line}</p>`;
   // The account drawn again with its passkeys as they are now, their fold open.
   const rekey = async () => { await account(box); if ($("passkeys")) $("passkeys").open = true; };
+  // An address added or changed by the two steps of signing in by email, the code going to the account signed in.
+  if (mails) $("mailedit").onclick = () => {
+    $("mailedit").hidden = true;
+    $("mailform").hidden = false;
+    emailed($("mailform"), $("mailnote"), async (address, code) => {
+      await post("me/email", {email: address, code});
+      me = await api("me");
+      await account(box);
+      $("mailnote").textContent = say("邮箱已保存。", "Email saved.");
+    });
+    $("mailto").focus();
+  };
   if (keys) {
     $("addkey").onclick = async e => {
       e.target.disabled = true;
-      try { await makePasskey({}); me = await api("me"); await rekey(); } catch (err) { $("keymsg").textContent = unkeyed(err); }
+      try { await makePasskey(); me = await api("me"); await rekey(); } catch (err) { $("keymsg").textContent = unkeyed(err); }
       e.target.disabled = false;
     };
     if ($("keys")) $("keys").onclick = async e => {
@@ -3161,12 +3347,8 @@ async function account(box) {
     if (!button) return;
     try {
       const made = await post("pairings", {kind: button.dataset.pair});
-      // An iPhone's code comes with the QR code of its link, which the Camera opens in the app.
-      $("paired").innerHTML = button.dataset.pair === "phone"
-        ? `<div class="invite">${drawn(location.origin + location.pathname + "#/pair/" + made.code, say("iPhone 登录二维码", "QR code to sign in on iPhone"))}<div class="about">${shown(made.code,
-            say(`用 iPhone 相机扫描二维码，即可登录梧桐记 App，也可以在 App 里输入此码。请在 ${clock(made.until)} 前使用。`,
-              `Scan the QR code with the iPhone Camera to sign in to the Sycamo app, or enter the code in the app. Use it before ${clock(made.until)}.`))}</div></div>`
-        : shown(made.code, say(`请在 ${clock(made.until)} 前用此码登录另一个浏览器中的梧桐记。`, `Before ${clock(made.until)}, enter this code when signing in to Sycamo in your other browser.`));
+      $("paired").innerHTML = shown(made.code, say(`请在 ${clock(made.until)} 前用此码登录另一个浏览器中的梧桐记。`,
+        `Before ${clock(made.until)}, enter this code when signing in to Sycamo in your other browser.`));
     } catch (err) { $("paired").textContent = say("配对码生成失败。", "Couldn’t generate a pairing code. ") + why(err); }
   };
   if (ours.length) $("agent").onsubmit = async e => {
@@ -3227,6 +3409,7 @@ async function route() {
   try {
     if (parts[0] === "join") return await join(parts[1]);
     if (parts[0] === "pair") return await signIn("", parts[1] || "");
+    if (parts[0] === "signin") return scanLink();
     const person = await api("me");
     if (round !== paging) return;
     me = person;

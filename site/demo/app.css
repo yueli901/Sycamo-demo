@@ -472,6 +472,18 @@ body[data-level="gate"] #view:has(#in) {
 #view:has(#in) input { font-size: 16px; }
 #view:has(#in) .quiet:empty { display: none; }
 #view:has(#in) #privacy { text-align: center; margin-top: 28px; }
+/* The code a phone scans to sign in sits beside the other ways on a wide screen and below them on a narrow one. */
+body[data-level="gate"] #view:has(#scan) { max-width: 740px; }
+.scan { margin: 28px 0 0; padding: 24px 0 0; border-top: 1px solid var(--line); text-align: center; }
+.scan h2 { margin: 0 0 16px; font-size: 17px; }
+.scan .qrbox { width: 176px; height: 176px; margin: 0 auto; border-radius: 8px; background: var(--card); }
+.scan .qr { transition: opacity .2s; }
+.scan.scanned .qr { opacity: .15; }
+.scan .quiet { max-width: 240px; margin: 14px auto 0; }
+@media (min-width: 720px) {
+  .doors:has(#scan) { display: grid; grid-template-columns: minmax(0, 1fr) 260px; align-items: start; }
+  .scan { margin: 0 0 0 36px; padding: 4px 0 0 36px; border-top: 0; border-left: 1px solid var(--line); }
+}
 .start .mark { margin: 0 auto 20px; }
 .opening, .none { display: grid; justify-items: center; gap: 12px; padding: 14vh 0 0; text-align: center; }
 .none { padding: 40px 0 12px; }
@@ -614,3 +626,5 @@ p.centred { text-align: center; }
 #onlyme { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 #shown .code { margin: 16px 0 2px; }
 input.digits { font: 600 22px/1.2 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .2em; }
+.mailbox { min-width: 0; overflow-wrap: anywhere; }
+form.box > .mailbox:first-child { margin-top: 0; }
