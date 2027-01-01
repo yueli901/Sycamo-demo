@@ -44,6 +44,8 @@ const FULL = [[/^the trip holds as many originals as it may, (\d+)$/, "这趟旅
 const PLAIN = [
   [/^a viewer of the trip may look at it but not change it$/, "You have view-only access to this trip."],
   [/^only the trip's owner may do that$/, "Only the trip owner can do this."],
+  [/^only the person who sent a photograph or the trip's owner may change how it is developed$/,
+    "Only the person who added this photo or the trip owner can change how it looks."],
   [/^only someone who may change the trip makes a version the group's$/, "Only the trip owner or a contributor can set the group version."],
   [/^you have no version of your own to make the group's$/, "Create your own version before setting it as the group version."],
   [/^your version of this share was saved on another device since: open it again$/, "You saved changes on another device. Reopen this day to see them."],
@@ -3232,13 +3234,15 @@ async function photo(name, date, id, num) {
     return thumb.getAttribute("href") === photoHref(name, date, m, j) && thumb.firstChild.getAttribute("src") === read.picture(j);
   });
   if (!reuse) {
-    view.innerHTML = `<div class="viewer"><div class="photo-frame"></div><p class="by"></p><div class="row"></div></div>
+    view.innerHTML = `<div class="viewer"><div class="photo-frame"></div><p class="by"></p>
+      <div class="developed" role="group" aria-label="${say("照片调整", "Photo corrections")}"></div><p class="quiet developed-note" role="status" hidden></p><div class="row"></div></div>
       <nav class="thumbs" aria-label="${say("这个时刻的照片", "Photos of this moment")}">${list.map((j, k) => `<a href="${photoHref(name, date, m, j)}" aria-label="${position(k)}" aria-current="false"><img src="${esc(read.picture(j))}" alt="" loading="lazy"></a>`).join("")}</nav>
       ${settings()}`;
     swipePhotos(view.querySelector(".photo-frame"));
     settle();
   }
   view.querySelector(".viewer .by").textContent = [read.when(n), contributor, whyOf(read, n)].filter(Boolean).join(" · ");
+  developing(name, read.picks.get(n) || read.passed.get(n) || {}, frame, round);
   view.querySelector(".viewer .row").innerHTML = `${step(i - 1, "prev", say("上一张照片", "Previous photo"), "‹")}<span class="counter" role="status">${i + 1} / ${list.length}</span>${step(i + 1, "next", say("下一张照片", "Next photo"), "›")}`;
   canvas({level: "photo", up: [momentHref(name, date, m), `‹ ${esc(read.title(m))}`]});
   const holder = view.querySelector(".photo-frame"), strip = view.querySelector(".thumbs"), active = strip.children[i];
@@ -3256,6 +3260,56 @@ async function photo(name, date, id, num) {
   const left = strip.scrollLeft + active.getBoundingClientRect().left - strip.getBoundingClientRect().left + (active.offsetWidth - strip.clientWidth) / 2;
   strip.scrollTo({left, behavior: reuse && !still() ? "smooth" : "instant"});
   if (focus) (view.querySelector(`[data-step="${focus}"]`) || active).focus({preventScroll: true});
+}
+
+// The corrections the service made to a photograph as it arrived, a switch each for the person who sent it and the
+// trip's owner: Upright for its quarter turn, Straighten for its levelling and Tone, with Original for all three off.
+// A change shows at once in the photograph the viewer holds, and in the day's pictures once the day is made again.
+// Only a photograph the day's record marks as developed is asked about, so a day with none asks nothing.
+async function developing(name, photo, frame, round) {
+  const box = view.querySelector(".viewer .developed"), note = view.querySelector(".viewer .developed-note");
+  if (!box) return;
+  box.replaceChildren();
+  box.onclick = null;
+  note.hidden = true;
+  const sha = photo.sha256;
+  if (!photo.developed || !/^[0-9a-f]{64}$/.test(sha || "")) return;
+  const path = `trips/${encodeURIComponent(name)}/developed/${sha}`;
+  let shown = await api(path).catch(() => null);
+  if (round !== paging || !shown || shown.state !== "developed" || !shown.may) return;
+  const draw = d => {
+    const button = (key, label, on) => `<button type="button" class="small light" data-develop="${key}" aria-pressed="${on}">${label}</button>`;
+    const leaned = d.auto.level !== 0 || (d.evidence.level.convergence || 0) !== 0;
+    box.innerHTML = [button("original", say("原图", "Original"), d.set.turn === 0 && d.set.level === false && d.set.tone === false),
+      d.auto.turn !== 0 && button("turn", say("转正", "Upright"), d.turn === d.auto.turn),
+      leaned && button("level", say("拉直", "Straighten"), d.set.level !== false),
+      button("tone", say("调色", "Tone"), d.tone),
+      `<button type="button" class="small light" data-develop="rotate" aria-label="${say("逆时针旋转 90°", "Rotate 90° anticlockwise")}">${say("旋转", "Rotate")}</button>`].filter(Boolean).join("");
+  };
+  draw(shown);
+  box.onclick = async e => {
+    const b = e.target.closest("[data-develop]");
+    if (!b || b.disabled) return;
+    const key = b.dataset.develop, on = b.getAttribute("aria-pressed") === "true";
+    const next = (shown.turn + 90) % 360;
+    const body = key === "original" ? {original: !on} : key === "turn" ? {turn: on ? 0 : null}
+      : key === "rotate" ? {turn: next === shown.auto.turn ? null : next}
+      : key === "level" ? {level: on ? false : null} : {tone: !on === shown.auto.tone ? null : !on};
+    for (const x of box.querySelectorAll("button")) x.disabled = true;
+    try {
+      shown = await post(path, body);
+      if (round !== paging) return;
+      draw(shown);
+      frame.src = `${ROOT}${path}/picture?v=${encodeURIComponent(shown.v || "")}`;
+      note.textContent = say("这一天再次制作时，作品也会用这个效果。", "The day’s pictures use this the next time the day is made.");
+    } catch (err) {
+      if (round !== paging) return;
+      for (const x of box.querySelectorAll("button")) x.disabled = false;
+      if (err.message === SIGNED_OUT) return;
+      note.textContent = say("没能保存这个调整。", "Couldn’t save that change. ") + cause(err);
+    }
+    note.hidden = false;
+  };
 }
 
 function swipePhotos(holder) {
