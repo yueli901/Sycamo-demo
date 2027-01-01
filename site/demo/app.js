@@ -164,6 +164,23 @@ const PAIRED = /^[A-HJKMNP-Z2-9]{10}$/;
 // A trip's join code, six digits that its organiser shows, and the digits typed, full-width ones too, without gaps.
 const SIX = /^[0-9]{6}$/;
 const digitsOf = s => String(s ?? "").normalize("NFKC").replace(/[\s\u2010-\u2015-]/g, "");
+// Six boxes over one real field, as the phone shows a code: the field keeps a code's autofill from a message, a paste
+// with a space or a dash in it and what a screen reader says, while the boxes show each digit and where the next goes.
+const boxes = field => `<div class="boxes"><input class="digits" inputmode="numeric" maxlength="13" spellcheck="false" ${field}>${"<span aria-hidden=\"true\"></span>".repeat(6)}</div>`;
+// Shows the digits of input in its boxes, and once six are in and they are new, calls full.
+function boxed(input, full) {
+  const cells = [...input.parentElement.querySelectorAll("span")];
+  let sent = "";
+  const show = () => {
+    const digits = digitsOf(input.value).replace(/\D/g, "").slice(0, 6), at = document.activeElement === input;
+    if (input.value !== digits) input.value = digits;
+    cells.forEach((cell, i) => { cell.textContent = digits[i] || ""; cell.classList.toggle("at", at && i === Math.min(digits.length, 5)); });
+    if (full && digits.length === 6 && digits !== sent) { sent = digits; full(); }
+    if (digits.length < 6) sent = "";
+  };
+  ["input", "focus", "blur"].forEach(kind => input.addEventListener(kind, show));
+  show();
+}
 
 // The switch to the other language, which this browser remembers until the switch brings back the browser's own
 // language, which the pages then follow again, as lang.js reads it.
@@ -735,8 +752,8 @@ function emailed(form, msg, done, address = "") {
     form.innerHTML = `<p class="quiet mailbox">${say(`验证码已发送至 <b>${esc(address)}</b>`, `Code sent to <b>${esc(address)}</b>`)}
         <button type="button" class="small light" id="mailchange">${say("更换邮箱", "Change email")}</button></p>
       <p class="quiet">${say("没收到？请查看垃圾邮件。", "Didn’t get it? Check your spam folder.")}</p>
-      <label for="mailcode">${say("验证码", "Code")}</label><input id="mailcode" class="digits" inputmode="numeric" autocomplete="one-time-code" maxlength="6"
-        required spellcheck="false"><div class="row"><button id="mailgo">${say("继续", "Continue")}</button></div>
+      <label for="mailcode">${say("验证码", "Code")}</label>${boxes(`id="mailcode" autocomplete="one-time-code" required`)}
+      <div class="row"><button id="mailgo">${say("继续", "Continue")}</button></div>
       <div class="row"><button type="button" class="light" id="mailagain" disabled></button></div>`;
     const again = byId("mailagain"), until = Date.now() + wait * 1000;
     const tick = () => {
@@ -753,9 +770,11 @@ function emailed(form, msg, done, address = "") {
     form.onsubmit = e => {
       e.preventDefault();
       const code = digitsOf(byId("mailcode").value);
+      if (byId("mailgo").disabled) return;
       if (!SIX.test(code)) { msg.textContent = say("请输入 6 位数字验证码。", "Enter the 6-digit code."); return; }
       tried(byId("mailgo"), msg, () => done(address, code));
     };
+    boxed(byId("mailcode"), () => form.requestSubmit());
     byId("mailcode").focus();
   };
   ask();
@@ -987,11 +1006,12 @@ async function join(code = "") {
   view.innerHTML = `<div class="start"><img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${title}</h1>
       <p class="quiet">${say(`你将以 ${esc(who.name)} 的身份申请加入。发起人同意后，你就可以查看这趟旅行。`, `Request to join as ${esc(who.name)}. You’ll have access once the trip owner approves.`)}</p></div>
     <form class="box centred" id="join">${typed ? `<label>${say("六位加入码（由发起人提供，每分钟更新）", "Six-digit code from the trip owner (changes every minute)")}</label>
-        <input name="code" class="digits" inputmode="numeric" maxlength="7" required autocomplete="off" spellcheck="false" value="${esc(code)}">` : ""}
+        ${boxes(`name="code" autocomplete="off" required value="${esc(code)}"`)}` : ""}
       <div class="row"><button>${say("申请加入", "Ask to join")}</button></div><p id="msg" class="quiet"></p></form><p class="quiet centred" id="privacy"></p>`;
   const settings = () => service().then(notice, err => unnoticed(err, settings));
   settings();
   const form = document.getElementById("join"), msg = document.getElementById("msg"), button = form.querySelector("button");
+  if (form.elements.code) boxed(form.elements.code);
   form.onsubmit = e => { e.preventDefault(); joinBy(form, msg, code); };
   const carried = code && rejoin === location.hash;
   rejoin = null;
@@ -1248,7 +1268,7 @@ async function trips() {
       : me.trips ? `<p class="quiet">${say(`已达到旅行数量上限（${me.trips} 趟旅行）。`, me.trips === 1 ? "You’ve reached your limit of one trip." : `You’ve reached your limit of ${me.trips} trips.`)}</p>` : "")}
     ${accounts() ? sheet("joinsheet", JOIN, `<form class="box" id="joining">
       <label>${say("六位加入码（由发起人提供，每分钟更新）", "Six-digit code from the trip owner (changes every minute)")}</label>
-      <input name="code" class="digits" inputmode="numeric" maxlength="7" required autocomplete="off" spellcheck="false">
+      ${boxes(`name="code" autocomplete="off" required`)}
       <div class="row"><button>${say("申请加入", "Ask to join")}</button></div><p id="joinmsg" class="quiet"></p></form>`) : ""}
     ${sheet("waysheet", UNDERWAY, `<div class="ways">${order.map(i => {
       const t = list[i], n = t.photos || 0, a = n - (t.previews || 0), doing = found[i] && !(found[i] instanceof Error) ? progress(found[i]) : "";
@@ -1267,7 +1287,10 @@ async function trips() {
   const count = list.reduce((n, t) => n + (t.photos || 0), 0), come = list.reduce((n, t) => n + (t.photos || 0) - (t.previews || 0), 0);
   canvas({level: "trips", arrived: [come, count], add: starts || Boolean(me && me.trips), map: pins.length ? around(pins[0]) : null});
   settle();
-  if (accounts()) document.getElementById("joining").onsubmit = e => { e.preventDefault(); joinBy(e.target, document.getElementById("joinmsg")); };
+  if (accounts()) {
+    boxed(document.getElementById("joining").elements.code);
+    document.getElementById("joining").onsubmit = e => { e.preventDefault(); joinBy(e.target, document.getElementById("joinmsg")); };
+  }
   if (unknown.length) {
     unread(document.getElementById("unknown"), say(`有 ${unknown.length} 趟旅行加载失败。${cause(unknown[0])}。`,
       `${unknown.length === 1 ? "A trip" : `${unknown.length} trips`} couldn’t be loaded. ${cause(unknown[0])}`), () => route());

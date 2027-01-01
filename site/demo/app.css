@@ -625,6 +625,12 @@ p.centred { text-align: center; }
 #sent td small { white-space: nowrap; }
 #onlyme { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 #shown .code { margin: 16px 0 2px; }
-input.digits { font: 600 22px/1.2 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .2em; }
+.boxes { position: relative; display: flex; justify-content: center; gap: 8px; margin: 2px 0 6px; }
+.boxes span { flex: 1 1 0; max-width: 52px; height: 58px; display: flex; align-items: center; justify-content: center;
+  font: 600 27px/1 var(--sans); font-variant-numeric: tabular-nums; color: var(--ink); background: var(--card);
+  border: 1px solid var(--line); border-radius: 12px; transition: border-color .12s, box-shadow .12s; }
+.boxes span:nth-of-type(4) { margin-left: 10px; }
+.boxes span.at { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.boxes input.digits { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; font-size: 16px; cursor: text; }
 .mailbox { min-width: 0; overflow-wrap: anywhere; }
 form.box > .mailbox:first-child { margin-top: 0; }
