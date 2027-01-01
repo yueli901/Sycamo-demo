@@ -605,7 +605,8 @@ const NOTICED = say("隐私说明", "Privacy notice");
 const SETTINGS = say("设置与隐私", "Settings and privacy");
 function settings(extra = "") {
   return sheet("settingssheet", SETTINGS, `${accounts() ? `<div id="account"><p class="quiet" role="status">${say("正在加载账号…", "Loading account…")}</p></div>` : ""}
-    <div class="row"><button type="button" class="light small" data-sheet="privacysheet">${NOTICED}</button></div>${extra}`)
+    <div class="row"><button type="button" class="light small" data-sheet="privacysheet">${NOTICED}</button>${me?.operator
+      ? `<a class="button light small" href="#/reports">${say("审核举报", "Review reports")}</a>` : ""}</div>${extra}`)
     + sheet("privacysheet", NOTICED, `<div class="promise">
       <p><b>${say("不用外部 AI", "No outside AI")}</b> ${say("照片和文字都不发给 AI 公司，也不交给大语言模型，所有处理都在运行梧桐记的服务器上完成。",
         "No photograph or word goes to an AI company or a large language model. The work is done on the server that runs Sycamo.")}</p>
@@ -1584,6 +1585,21 @@ function booker(name, done = () => route()) {
   requestMake(name, byId("make"), byId("unbooked"), "?book=1", say("纪念册制作失败。", "Couldn’t create the book. "), done);
 }
 
+// What a photograph of the journal says of being sensitive: to everyone but its sender a blurred copy, which a tap
+// shows unless it shows a child with nudity, and to its sender why others see it so, with a button that clears the
+// check's flag or their own, or sets again what they cleared. One the operator hid says so and why to its sender.
+function flagOf(r) {
+  const s = r.sensitive, button = (value, label) => `<button type="button" class="small light" data-sensitive="${value}">${label}</button>`;
+  if (r.held) return `<p class="flag">${say("运营者隐藏了这张照片，其他人看不到它。理由：", "The operator hid this photo, and nobody else sees it. The reason: ")}${esc(r.held.reason || "")}</p>`;
+  if (!s) return "";
+  if (s.blurred) return s.locked ? `<p class="flag">${say("这张照片已被隐藏。", "This photo is held back.")}</p>`
+    : `<button type="button" class="small light reveal" data-reveal>${say("可能令人不适，轻点查看", "May be sensitive. Tap to see it")}</button>`;
+  if (s.locked) return `<p class="flag">${say("这张照片可能有儿童裸露，其他人看不到它，作品里也不会用它。", "This photo may show a child with nudity. Nobody else sees it, and nothing the trip makes uses it.")}</p>`;
+  if (s.cleared) return `<p class="flag">${say("你已取消敏感标记。", "You cleared the sensitive flag.")}</p>${button("null", say("重新标为敏感", "Mark sensitive again"))}`;
+  return `<p class="flag">${s.by === "sender" ? say("你标为敏感。", "You marked this sensitive. ") : say("自动检查认为这张照片可能敏感。", "The automatic check found this photo may be sensitive. ")}${say("其他人看到的是模糊图，作品里不会用它。", "Others see it blurred, and nothing the trip makes uses it.")}</p>
+    ${button(s.by === "sender" ? "null" : "false", s.by === "sender" ? say("取消标记", "Unmark") : say("不是敏感照片", "It isn’t sensitive"))}`;
+}
+
 function recordGrid(name, records, names, canMake) {
   const labels = say({photo: "照片", clip: "视频", voice: "录音", words: "文字", place: "地点"},
     {photo: "Photo", clip: "Video", voice: "Voice note", words: "Note", place: "Place"});
@@ -1607,11 +1623,11 @@ function recordGrid(name, records, names, canMake) {
     const stamp = [time, who, r.visible === "author" && say("仅自己可见", "Only me")].filter(Boolean).map(esc).join(" · ");
     const label = labels[r.kind] || say("记录", "Entry");
     const picture = r.kind === "photo" && /^[0-9a-f]{32}$/.test(r.id);
-    return `<li data-entry="${esc(r.id)}">${picture
+    return `<li data-entry="${esc(r.id)}"${picture && r.sensitive?.blurred ? ' class="blurred"' : ""}>${picture
       ? `<img loading="lazy" decoding="async" src="${ROOT}trips/${esc(name)}/records/${esc(encodeURIComponent(r.id))}" alt="${esc(label)}">`
       : r.kind === "voice" ? voice(r.seconds)
       : `<div class="entry"><b>${esc(label)}</b>${r.text ? `<p>${esc(r.text)}</p>` : ""}</div>`}
-      <small>${stamp}</small></li>`;
+      ${picture ? flagOf(r) : ""}<small>${stamp}</small></li>`;
   };
   return [...groups.keys()].sort().reverse().map(date => {
     const items = groups.get(date).sort((a, b) => String(a.at).localeCompare(String(b.at)));
@@ -1697,6 +1713,7 @@ async function trip(name) {
       ${accounts() ? `<button type="button" class="folks" data-sheet="people"><span class="initials" aria-hidden="true">${people.slice(0, 4).map(p => `<i>${esc(initial(p.name))}</i>`).join("")}</span>
         <span>${peopleTitle}</span><small id="folks">${folks()}</small></button>` : ""}</div></div>
     <div class="notice" id="held"${held(t) ? "" : " hidden"}>${held(t)}</div>
+    ${t.reports ? `<div class="notice">${say(`这趟旅行有 ${t.reports} 张照片被举报，运营者会审核。`, `${many(t.reports, "photo")} in this trip ${t.reports === 1 ? "was" : "were"} reported. The service’s operator will review ${t.reports === 1 ? "it" : "them"}.`)}</div>` : ""}
     ${adds ? `<p class="quiet" id="onlyme" hidden></p>` : ""}
     <div class="quiet progress" id="progress" hidden></div>
     ${showRecords ? `<div class="row record-nav"><div class="scope" role="group" aria-label="${say("旅行内容", "Trip contents")}">
@@ -1823,6 +1840,24 @@ async function trip(name) {
     }
   };
   if (panel) {
+    panel.addEventListener("click", async e => {
+      const reveal = e.target.closest("[data-reveal]"), mark = e.target.closest("[data-sensitive]"), li = e.target.closest("li[data-entry]");
+      if (reveal && li) {
+        const img = li.querySelector("img");
+        img.src = img.getAttribute("src").split("?")[0] + "?reveal=1";
+        li.classList.remove("blurred");
+        reveal.remove();
+      } else if (mark && li) {
+        mark.disabled = true;
+        try {
+          await post(`trips/${encodeURIComponent(name)}/developed/${li.dataset.entry}`, {sensitive: JSON.parse(mark.dataset.sensitive)});
+          loadRecords();
+        } catch (err) {
+          mark.disabled = false;
+          if (err.message !== SIGNED_OUT) alert(say("没能保存。", "Couldn’t save that. ") + cause(err));
+        }
+      }
+    });
     panel.addEventListener("error", e => {
       if (e.target.matches("img")) e.target.replaceWith(Object.assign(document.createElement("div"),
         {className: "entry", textContent: say("暂无预览", "Preview unavailable")}));
@@ -2130,19 +2165,24 @@ const arrivedOf = t => [(t.photos || 0) - (t.previews || 0), t.photos || 0];
 const momentHref = (name, date, m) => `#/day/${esc(name)}/${date}/m/${esc(m.id)}`;
 const photoHref = (name, date, m, n) => `${momentHref(name, date, m)}/${n}`;
 // A moment is never named after a stop the day hides, which the private record still names.
+// The photographs each trip's caller reported, by SHA-256, which no day shows them again.
+const REPORTED = new Map();
+const unreported = (name, t) => REPORTED.set(name, new Set(t.reported || []));
 function readDay(name, date, record) {
   const v = "?v=" + encodeURIComponent(record.made.finished), base = `${ROOT}trips/${encodeURIComponent(name)}/days/${date}/`;
+  const gone = REPORTED.get(name) || new Set();
   const whole = f => base + f + v, small = f => (record.previews ? base + "small/" + f + v : whole(f));
   const picks = new Map(record.picks.map(p => [p.number, p])), passed = new Map((record.passed || []).map(q => [q.number, q]));
   const pages = new Map(record.carousel.filter(c => c.number != null).map(c => [c.number, c]));
   const stops = record.stops || [], hidden = new Set((record.hidden || []).map(h => h.stop));
-  const gone = new Set([...hidden].map(i => (stops[i] || {}).name).filter(Boolean));
+  const unnamed = new Set([...hidden].map(i => (stops[i] || {}).name).filter(Boolean));
   const picture = n => {
     const p = picks.get(n), c = pages.get(n), q = passed.get(n);
+    if (gone.has((p || q || {}).sha256)) return "";
     return p && p.print && !record.waits && !record.previews ? whole(p.print) : c ? small(c.file) : q && q.small ? whole(q.small) : "";
   };
   const timeOf = n => (picks.get(n) || passed.get(n) || {}).time || "";
-  const named = m => m.stop != null && !hidden.has(m.stop) && Boolean(m.place) && !gone.has(m.place);
+  const named = m => m.stop != null && !hidden.has(m.stop) && Boolean(m.place) && !unnamed.has(m.place);
   const photos = m => {
     const shown = (m.candidates || m.photographs || []).filter(n => picture(n)), order = list => list.sort((a, b) => timeOf(a).localeCompare(timeOf(b)) || a - b);
     return [...order(shown.filter(n => picks.has(n))), ...order(shown.filter(n => !picks.has(n)))];
@@ -2150,7 +2190,7 @@ function readDay(name, date, record) {
   const top = m => (picture(m.representative) ? m.representative : photos(m)[0]);
   // A pick prints no place that names a stop the day hides, as the pictures to share print it.
   return {picture, picks, passed, stops, hidden, photos, top, when: n => timeOf(n).slice(11, 16), moments: (record.moments || []).filter(m => m.id),
-    place: p => (p.place && !gone.has(p.place) ? p.place : ""),
+    place: p => (p.place && !unnamed.has(p.place) ? p.place : ""),
     title: m => (named(m) ? m.place : say(`第 ${m.moment} 个时刻`, `Moment ${m.moment}`))};
 }
 const MOMENTS = say("时刻", "Moments");
@@ -2236,6 +2276,7 @@ async function day(name, date) {
   const round = paging;
   const t = await api("trips/" + name);
   if (round !== paging) return;
+  unreported(name, t);
   // A viewer looks at a day, keeps a version of its share of their own and downloads it, and changes nothing else.
   const made = t.days[date], can = t.role !== "viewer";
   const saved = JSON.parse(localStorage.getItem("switches:" + name) || "{}");
@@ -3175,6 +3216,7 @@ async function moment(name, date, id) {
   const round = paging;
   const t = await api("trips/" + name), can = t.role !== "viewer";
   if (round !== paging) return;
+  unreported(name, t);
   if (!t.days[date] || t.withheld) return downTo(name, date);
   const record = await api(`trips/${name}/days/${date}/day.private.json`), read = readDay(name, date, record), m = read.moments.find(x => x.id === id);
   if (round !== paging) return;
@@ -3205,6 +3247,7 @@ async function photo(name, date, id, num) {
   const round = paging;
   const t = await api("trips/" + name);
   if (round !== paging) return;
+  unreported(name, t);
   if (!t.days[date] || t.withheld) return downTo(name, date);
   const [record, people] = await Promise.all([api(`trips/${name}/days/${date}/day.private.json`), accounts() ? api(`trips/${name}/people`).catch(() => []) : []]);
   if (round !== paging) return;
@@ -3263,9 +3306,11 @@ async function photo(name, date, id, num) {
 }
 
 // The corrections the service made to a photograph as it arrived, a switch each for the person who sent it and the
-// trip's owner: Upright for its quarter turn, Straighten for its levelling and Tone, with Original for all three off.
-// A change shows at once in the photograph the viewer holds, and in the day's pictures once the day is made again.
-// Only a photograph the day's record marks as developed is asked about, so a day with none asks nothing.
+// trip's owner: Upright for its quarter turn, Straighten for its levelling and Tone, with Original for all three off
+// and Rotate for a quarter turn by hand, and for its sender alone Sensitive. A change shows at once in the photograph
+// the viewer holds, and in the day's pictures once the day is made again. Anyone else in a trip with accounts may
+// report it, which hides it from them. Only a photograph the day's record marks as developed is asked about, so a day
+// with none asks nothing.
 async function developing(name, photo, frame, round) {
   const box = view.querySelector(".viewer .developed"), note = view.querySelector(".viewer .developed-note");
   if (!box) return;
@@ -3276,35 +3321,73 @@ async function developing(name, photo, frame, round) {
   if (!photo.developed || !/^[0-9a-f]{64}$/.test(sha || "")) return;
   const path = `trips/${encodeURIComponent(name)}/developed/${sha}`;
   let shown = await api(path).catch(() => null);
-  if (round !== paging || !shown || shown.state !== "developed" || !shown.may) return;
+  if (round !== paging || !shown || shown.state !== "developed") return;
   const draw = d => {
-    const button = (key, label, on) => `<button type="button" class="small light" data-develop="${key}" aria-pressed="${on}">${label}</button>`;
-    const leaned = d.auto.level !== 0 || (d.evidence.level.convergence || 0) !== 0;
-    box.innerHTML = [button("original", say("原图", "Original"), d.set.turn === 0 && d.set.level === false && d.set.tone === false),
-      d.auto.turn !== 0 && button("turn", say("转正", "Upright"), d.turn === d.auto.turn),
-      leaned && button("level", say("拉直", "Straighten"), d.set.level !== false),
-      button("tone", say("调色", "Tone"), d.tone),
-      `<button type="button" class="small light" data-develop="rotate" aria-label="${say("逆时针旋转 90°", "Rotate 90° anticlockwise")}">${say("旋转", "Rotate")}</button>`].filter(Boolean).join("");
+    const button = (key, label, on, off) => `<button type="button" class="small light" data-develop="${key}" aria-pressed="${on}"${off ? " disabled" : ""}>${label}</button>`;
+    const leaned = d.auto.level !== 0 || (d.evidence.level.convergence || 0) !== 0, flag = d.sensitive;
+    box.innerHTML = [d.may && button("original", say("原图", "Original"), d.set.turn === 0 && d.set.level === false && d.set.tone === false),
+      d.may && d.auto.turn !== 0 && button("turn", say("转正", "Upright"), d.turn === d.auto.turn),
+      d.may && leaned && button("level", say("拉直", "Straighten"), d.set.level !== false),
+      d.may && button("tone", say("调色", "Tone"), d.tone),
+      d.may && `<button type="button" class="small light" data-develop="rotate" aria-label="${say("逆时针旋转 90°", "Rotate 90° anticlockwise")}">${say("旋转", "Rotate")}</button>`,
+      d.mine && button("sensitive", say("敏感", "Sensitive"), Boolean(flag && !flag.cleared), flag?.locked),
+      !d.mine && accounts() && `<button type="button" class="small light" data-report>${say("举报", "Report")}</button>`].filter(Boolean).join("");
+    if (flag?.locked) { note.textContent = say("这张照片可能有儿童裸露，其他人看不到它，作品里也不会用它。", "This photo may show a child with nudity. Nobody else sees it, and nothing the trip makes uses it."); note.hidden = false; }
   };
   draw(shown);
+  const reporting = () => {
+    const form = document.createElement("form");
+    form.className = "report";
+    const reasons = [["sexual", say("色情内容", "Sexual content")], ["violence", say("暴力或血腥", "Violence or gore")], ["harassment", say("骚扰", "Harassment")], ["other", say("其他", "Something else")]];
+    form.innerHTML = `<fieldset><legend>${say("举报这张照片", "Report this photo")}</legend>
+      ${reasons.map(([v, label], i) => `<label class="seen"><input type="radio" name="reason" value="${v}"${i ? "" : " required"}> ${label}</label>`).join("")}
+      <textarea name="note" maxlength="500" rows="2" placeholder="${say("补充说明（可选）", "Anything to add (optional)")}"></textarea>
+      <p class="quiet">${say("举报后这张照片不会再显示给你。发起人和运营者会收到通知，通知里不带照片。", "Once you report it, you won’t see this photo again. The trip owner and the service’s operator are told, without the photo.")}</p>
+      <div class="row"><button type="submit" class="small">${say("发送举报", "Send report")}</button><button type="button" class="small light" data-cancel>${say("取消", "Cancel")}</button></div></fieldset>`;
+    box.after(form);
+    form.querySelector("[data-cancel]").onclick = () => form.remove();
+    form.onsubmit = async e => {
+      e.preventDefault();
+      const sent = form.querySelector("[type=submit]");
+      sent.disabled = true;
+      try {
+        await post(path + "/report", {reason: form.reason.value, note: form.note.value});
+        if (round !== paging) return;
+        (REPORTED.get(name) || REPORTED.set(name, new Set()).get(name)).add(sha);
+        form.remove();
+        box.replaceChildren();
+        frame.replaceWith(Object.assign(document.createElement("div"), {className: "entry big", textContent: say("已举报", "Reported")}));
+        note.textContent = say("已举报。这张照片不会再显示给你，运营者会审核。", "Reported. You won’t see this photo again, and the service’s operator will review it.");
+        note.hidden = false;
+      } catch (err) {
+        sent.disabled = false;
+        if (err.message !== SIGNED_OUT) { note.textContent = say("没能发送举报。", "Couldn’t send the report. ") + cause(err); note.hidden = false; }
+      }
+    };
+  };
   box.onclick = async e => {
+    if (e.target.closest("[data-report]")) return view.querySelector(".viewer form.report") ? null : reporting();
     const b = e.target.closest("[data-develop]");
     if (!b || b.disabled) return;
     const key = b.dataset.develop, on = b.getAttribute("aria-pressed") === "true";
     const next = (shown.turn + 90) % 360;
     const body = key === "original" ? {original: !on} : key === "turn" ? {turn: on ? 0 : null}
       : key === "rotate" ? {turn: next === shown.auto.turn ? null : next}
-      : key === "level" ? {level: on ? false : null} : {tone: !on === shown.auto.tone ? null : !on};
+      : key === "level" ? {level: on ? false : null} : key === "sensitive" ? {sensitive: on ? (shown.sensitive?.by === "check" ? false : null) : shown.sensitive?.cleared ? null : true}
+      : {tone: !on === shown.auto.tone ? null : !on};
     for (const x of box.querySelectorAll("button")) x.disabled = true;
     try {
       shown = await post(path, body);
       if (round !== paging) return;
       draw(shown);
       frame.src = `${ROOT}${path}/picture?v=${encodeURIComponent(shown.v || "")}`;
-      note.textContent = say("这一天再次制作时，作品也会用这个效果。", "The day’s pictures use this the next time the day is made.");
+      note.textContent = key === "sensitive" ? (shown.sensitive && !shown.sensitive.cleared
+        ? say("已标为敏感。其他人看到的是模糊图，之后制作的作品不会用它。", "Marked sensitive. Others see it blurred, and what the trip makes from now on leaves it out.")
+        : say("已取消敏感标记。再次制作这一天时，作品可以用它。", "Not marked sensitive. The day can use it the next time it’s made."))
+        : say("这一天再次制作时，作品也会用这个效果。", "The day’s pictures use this the next time the day is made.");
     } catch (err) {
       if (round !== paging) return;
-      for (const x of box.querySelectorAll("button")) x.disabled = false;
+      draw(shown);
       if (err.message === SIGNED_OUT) return;
       note.textContent = say("没能保存这个调整。", "Couldn’t save that change. ") + cause(err);
     }
@@ -3445,22 +3528,25 @@ async function account(box) {
     } catch (err) { alert(say("操作失败。", "Something went wrong. ") + why(err)); }
     e.target.disabled = false;
   };
-  $("forsake").onclick = async () => {
-    const typed = prompt(say(`账号删除后无法恢复。请输入你的名字“${me.name}”确认删除。`, `This can’t be undone. Type your name “${me.name}” to delete your account.`));
-    if (typed === null) return;
-    if (typed.trim() !== me.name.trim()) return alert(say("名字不匹配，账号未删除。", "The name didn’t match. Your account hasn’t been deleted."));
-    try {
-      await post("me/remove");
-      me = null;
-      $("who").textContent = "";
-      canvas({level: "gate"});
-      view.innerHTML = `<div class="start"><h1>${say("账号已删除", "Account deleted")}</h1><p class="quiet">${say("你创建的旅行和上传的原片均已删除。感谢你使用梧桐记。",
-        "The trips you created and the originals you uploaded have been deleted. Thank you for using Sycamo.")}</p></div>`;
-    } catch (err) {
-      alert(err.status === 409 ? say("你参加的旅行中还有任务在排队或处理中，请等任务全部完成后再删除账号。", "One of your trips still has tasks queued or in progress. Wait for them to finish before deleting your account.")
-        : say("删除未完成。", "Deletion incomplete. ") + why(err));
-    }
-  };
+  $("forsake").onclick = forsake;
+}
+
+// Deletes the account signed in once its name is typed, from the settings or the page of a suspended account.
+async function forsake() {
+  const typed = prompt(say(`账号删除后无法恢复。请输入你的名字“${me.name}”确认删除。`, `This can’t be undone. Type your name “${me.name}” to delete your account.`));
+  if (typed === null) return;
+  if (typed.trim() !== me.name.trim()) return alert(say("名字不匹配，账号未删除。", "The name didn’t match. Your account hasn’t been deleted."));
+  try {
+    await post("me/remove");
+    me = null;
+    byId("who").textContent = "";
+    canvas({level: "gate"});
+    view.innerHTML = `<div class="start"><h1>${say("账号已删除", "Account deleted")}</h1><p class="quiet">${say("你创建的旅行和上传的原片均已删除。感谢你使用梧桐记。",
+      "The trips you created and the originals you uploaded have been deleted. Thank you for using Sycamo.")}</p></div>`;
+  } catch (err) {
+    alert(err.status === 409 ? say("你参加的旅行中还有任务在排队或处理中，请等任务全部完成后再删除账号。", "One of your trips still has tasks queued or in progress. Wait for them to finish before deleting your account.")
+      : say("删除未完成。", "Deletion incomplete. ") + why(err));
+  }
 }
 
 let opened = null;
@@ -3469,6 +3555,46 @@ let opened = null;
 let keepWords = null, carried = false;
 // The sheets a level drawn again in place keeps open, as when someone is let in or a day is made.
 const KEPT = new Set(["settingssheet", "privacysheet", "people", "waysheet"]);
+// The reports of every trip, for the service's operators: each photograph in place, blurred until a tap, never
+// copied or mailed, with who reported it and why, and a decision on it, whose reason its sender is told.
+async function reviewing() {
+  const round = paging, found = await api("reports", {cache: "no-store"});
+  if (round !== paging) return;
+  const REASON = {sexual: say("色情内容", "Sexual content"), violence: say("暴力或血腥", "Violence or gore"), harassment: say("骚扰", "Harassment"), other: say("其他", "Something else")};
+  const STATE = {open: say("待审核", "Open"), hidden: say("已隐藏", "Hidden"), restored: say("已恢复", "Restored"), suspended: say("已停用上传者", "Sender suspended")};
+  const ACTION = {hide: say("对所有人隐藏", "Hide for everyone"), restore: say("恢复", "Restore"), suspend: say("停用上传者", "Suspend the sender")};
+  const WHY = {sexual: say("可能是色情内容", "may be sexual"), gore: say("可能是血腥内容", "may be gory")};
+  canvas({level: "gate", up: ["#/", UP_TRIPS]});
+  const box = document.createElement("div");
+  box.className = "cases";
+  box.innerHTML = `<h1>${say("举报", "Reports")}</h1>` + (found.length ? found.map(r => `<section class="case" data-report="${esc(r.id)}">
+      <div class="row"><b>${esc(REASON[r.reason] || r.reason)}</b><small>${esc(STATE[r.state] || r.state)} · ${esc(timed(r.at))}</small></div>
+      ${r.gone ? `<p class="quiet">${say("这张照片已撤回。", "The photo was withdrawn.")}</p>` : `<button type="button" class="shown" data-show><img alt="${say("被举报的照片", "The reported photo")}" src="${ROOT}reports/${esc(r.id)}/picture"><span>${say("轻点查看", "Tap to see it")}</span></button>`}
+      <p class="quiet">${esc(say(`旅行：${r.title || r.trip} · 举报人：${r.by.name || r.by.person} · 上传者：${r.sender?.name || "?"}${r.sender?.suspended ? "（已停用）" : ""}`,
+        `Trip: ${r.title || r.trip} · Reported by ${r.by.name || r.by.person} · Sent by ${r.sender?.name || "?"}${r.sender?.suspended ? " (suspended)" : ""}`))}</p>
+      ${r.note ? `<p>${esc(r.note)}</p>` : ""}${r.check?.why ? `<p class="quiet">${esc(say("自动检查：", "Automatic check: ") + (WHY[r.check.why] || r.check.why) + (r.check.child ? say("，有儿童", ", with a child") : ""))}</p>` : ""}
+      ${(r.decisions || []).map(d => `<p class="quiet">${esc(ACTION[d.action] || d.action)} · ${esc(timed(d.at))} · ${esc(d.reason)}</p>`).join("")}
+      <textarea maxlength="500" rows="2" placeholder="${say("理由，会告诉上传者", "Reason, which the sender is told")}"></textarea>
+      <div class="row">${Object.entries(ACTION).map(([a, label]) => `<button type="button" class="small light" data-action="${a}">${label}</button>`).join("")}</div>
+      <p class="quiet" role="status"></p></section>`).join("") : `<p class="quiet">${say("没有举报。", "No reports.")}</p>`);
+  view.replaceChildren(box);
+  box.onclick = async e => {
+    const show = e.target.closest("[data-show]"), b = e.target.closest("[data-action]"), item = e.target.closest(".case");
+    if (show) return show.classList.add("open");
+    if (!b || !item) return;
+    const reason = item.querySelector("textarea").value.trim(), told = item.querySelector("[role=status]");
+    if (!reason) { told.textContent = say("请写下理由，上传者会看到。", "Write the reason, which the sender sees."); return; }
+    for (const x of item.querySelectorAll("[data-action]")) x.disabled = true;
+    try {
+      await post(`reports/${item.dataset.report}`, {action: b.dataset.action, reason});
+      if (round === paging) reviewing();
+    } catch (err) {
+      for (const x of item.querySelectorAll("[data-action]")) x.disabled = false;
+      if (err.message !== SIGNED_OUT) told.textContent = say("没能保存这个决定。", "Couldn’t save that decision. ") + cause(err);
+    }
+  };
+}
+
 async function route() {
   clearTimeout(ticking);
   tracking++;
@@ -3495,6 +3621,14 @@ async function route() {
     document.getElementById("who").innerHTML = me.person ? `<a href="#/me" title="${SETTINGS}" aria-label="${esc(me.name)} · ${SETTINGS}" aria-haspopup="dialog"><span>${esc(me.name)}</span>
       <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 6h3m6 0h7M2 14h7m6 0h3"/><circle cx="8" cy="6" r="3"/><circle cx="12" cy="14" r="3"/></svg></a>` : me.request ? "" : esc(me.device);
     const [at, name, date, under, id, num] = parts;
+    if (me.suspended) {
+      canvas({level: "gate"});
+      view.innerHTML = `<div class="start"><img class="mark" src="mark.svg" alt="" width="84" height="48"><h1>${say("账号已停用", "Account suspended")}</h1>
+        <p class="quiet">${esc(say("运营者停用了这个账号。理由：", "The service’s operator suspended this account. The reason: ") + (me.suspended.reason || ""))}</p>
+        <div class="row"><button id="forsake" class="light danger">${say("删除我的账号", "Delete my account")}</button></div></div>`;
+      document.getElementById("forsake").onclick = forsake;
+      return;
+    }
     if (me.request) pending(me.request);
     else if (at === "wait" && name && accounts()) pending(name);
     else if (at === "trip" && name) await trip(name);
@@ -3502,6 +3636,7 @@ async function route() {
     else if (at === "day" && name && date && under === "m" && id) await moment(name, date, id);
     else if (at === "day" && name && date) await day(name, date);
     else if (at === "me" && accounts()) { await trips(); keep.push("settingssheet"); }
+    else if (at === "reports" && me.operator) await reviewing();
     else await trips();
     if (round !== paging) return;
     // A page drawn again in place, as when a day is made, keeps where it was read.
