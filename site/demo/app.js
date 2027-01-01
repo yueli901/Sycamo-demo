@@ -3380,7 +3380,7 @@ async function developing(name, photo, frame, round) {
       shown = await post(path, body);
       if (round !== paging) return;
       draw(shown);
-      frame.src = `${ROOT}${path}/picture?v=${encodeURIComponent(shown.v || "")}`;
+      frame.src = `${ROOT}${path}/picture?large=1&v=${encodeURIComponent(shown.v || "")}`;
       note.textContent = key === "sensitive" ? (shown.sensitive && !shown.sensitive.cleared
         ? say("已标为敏感。其他人看到的是模糊图，之后制作的作品不会用它。", "Marked sensitive. Others see it blurred, and what the trip makes from now on leaves it out.")
         : say("已取消敏感标记。再次制作这一天时，作品可以用它。", "Not marked sensitive. The day can use it the next time it’s made."))
