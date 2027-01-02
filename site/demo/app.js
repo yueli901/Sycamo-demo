@@ -1241,7 +1241,7 @@ async function trips() {
   const unknown = faces.filter(f => f instanceof Error);
   if (unknown.some(err => err.message === SIGNED_OUT)) return;
   // With accounts the service names each trip, and a person starts as many as their account allows.
-  const starts = !accounts() || list.filter(t => t.role === "owner").length < me.trips;
+  const starts = !accounts() || list.filter(t => t.role === "owner" && !t.recovery).length < me.trips;
   const began = list.map((t, i) => (found[i] && !(found[i] instanceof Error) && found[i].dates[0]) || (t.created || "").slice(0, 10));
   const order = list.map((t, i) => i).sort((a, b) => began[b].localeCompare(began[a]));
   let year = "";
@@ -1600,16 +1600,19 @@ function flagOf(r) {
     ${button(s.by === "sender" ? "null" : "false", s.by === "sender" ? say("取消标记", "Unmark") : say("不是敏感照片", "It isn’t sensitive"))}`;
 }
 
+let stopRecording = () => {};
+window.addEventListener("pagehide", () => stopRecording());
+
 function recordGrid(name, records, names, canMake) {
   const labels = say({photo: "照片", clip: "视频", voice: "录音", words: "文字", place: "地点"},
     {photo: "Photo", clip: "Video", voice: "Voice note", words: "Note", place: "Place"});
   const voice = duration => {
     const seconds = Number.isFinite(duration) && duration > 0 ? Math.max(1, Math.round(duration)) : 0;
     const label = seconds ? say(`录音，${seconds} 秒`, `Voice note, ${many(seconds, "second")}`) : labels.voice;
-    return `<div class="voice-note" role="img" aria-label="${label}"><span data-seconds="${seconds}">
+    return `<button type="button" class="voice-note" data-play="audio" aria-label="${say("播放", "Play ")}${label}"><span data-seconds="${seconds}">
       <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" stroke="currentColor" stroke-width="2" stroke-linecap="round">
         <path d="M4 8Q6 10 4 12 M8 5Q13 10 8 15 M12 2Q20 10 12 18"/></svg></span>
-      ${seconds ? `<time datetime="PT${seconds}S">${seconds}″</time>` : labels.voice}</div>`;
+      ${seconds ? `<time datetime="PT${seconds}S">${seconds}″</time>` : labels.voice}</button>`;
   };
   const groups = new Map();
   for (const r of records) {
@@ -1626,6 +1629,7 @@ function recordGrid(name, records, names, canMake) {
     return `<li data-entry="${esc(r.id)}"${picture && r.sensitive?.blurred ? ' class="blurred"' : ""}>${picture
       ? `<img loading="lazy" decoding="async" src="${ROOT}trips/${esc(name)}/records/${esc(encodeURIComponent(r.id))}" alt="${esc(label)}">`
       : r.kind === "voice" ? voice(r.seconds)
+      : r.kind === "clip" ? `<button type="button" class="light" data-play="video">▶ ${say("播放视频", "Play video")}</button>`
       : `<div class="entry"><b>${esc(label)}</b>${r.text ? `<p>${esc(r.text)}</p>` : ""}</div>`}
       ${picture ? flagOf(r) : ""}<small>${stamp}</small></li>`;
   };
@@ -1678,8 +1682,8 @@ async function trip(name) {
   if (round !== paging) return;
   // Every device of a household owns every trip. With accounts a viewer looks, and only the owner makes the book,
   // invites, takes people out and removes the trip.
-  const role = t.role || "owner", adds = role !== "viewer", owns = role === "owner";
-  let [people, invites, asked] = accounts() ? await Promise.all([api(`trips/${name}/people`), ...(owns ? [api(`trips/${name}/invites`), api(`trips/${name}/requests`)] : [])])
+  const role = t.role || "owner", adds = role !== "viewer" && !t.recovery, owns = role === "owner";
+  let [people, invites, asked] = accounts() && !t.recovery ? await Promise.all([api(`trips/${name}/people`), ...(owns ? [api(`trips/${name}/invites`), api(`trips/${name}/requests`)] : [])])
     : [[]];
   if (round !== paging) return;
   invites ||= [];
@@ -1689,7 +1693,7 @@ async function trip(name) {
     ? `<button class="small light" data-out="${esc(p.person)}">${p.you ? say("离开这趟旅行", "Leave this trip") : say("移出", "Remove")}</button>` : ""}</td></tr>`).join("");
   const folks = () => say(`${people.length} 位`, many(people.length, "person", "people")) + (asked.length ? say(` · ${asked.length} 个申请`, ` · ${asked.length} pending`) : "");
   // Whether the trip's faces are told apart, which waits until everyone in it agreed, and the caller's own answer.
-  let faces = accounts() ? await api(`trips/${name}/faces`).catch(() => null) : null;
+  let faces = accounts() && !t.recovery ? await api(`trips/${name}/faces`).catch(() => null) : null;
   if (round !== paging) return;
   const facing = () => {
     if (!faces || faces.never) return "";
@@ -1710,13 +1714,13 @@ async function trip(name) {
   view.innerHTML = `<div class="lede">${cover ? `<img class="cover" src="${esc(cover)}" alt="" data-head data-fly="trip:${esc(name)}">` : ""}<div class="meta">
       ${t.dates.length ? `<p class="eyebrow">${esc(spanOf(t.dates))}</p>` : ""}<h1>${esc(t.title)}</h1>
       <p class="quiet" id="counts">${counts(t)}</p>
-      ${accounts() ? `<button type="button" class="folks" data-sheet="people"><span class="initials" aria-hidden="true">${people.slice(0, 4).map(p => `<i>${esc(initial(p.name))}</i>`).join("")}</span>
+      ${accounts() && !t.recovery ? `<button type="button" class="folks" data-sheet="people"><span class="initials" aria-hidden="true">${people.slice(0, 4).map(p => `<i>${esc(initial(p.name))}</i>`).join("")}</span>
         <span>${peopleTitle}</span><small id="folks">${folks()}</small></button>` : ""}</div></div>
     <div class="notice" id="held"${held(t) ? "" : " hidden"}>${held(t)}</div>
     ${t.reports ? `<div class="notice">${say(`这趟旅行有 ${t.reports} 张照片被举报，运营者会审核。`, `${many(t.reports, "photo")} in this trip ${t.reports === 1 ? "was" : "were"} reported. The service’s operator will review ${t.reports === 1 ? "it" : "them"}.`)}</div>` : ""}
     ${adds ? `<p class="quiet" id="onlyme" hidden></p>` : ""}
     <div class="quiet progress" id="progress" hidden></div>
-    ${showRecords ? `<div class="row record-nav"><div class="scope" role="group" aria-label="${say("旅行内容", "Trip contents")}">
+    ${showRecords ? `<div class="row record-nav"><div class="scope"${t.recovery ? " hidden" : ""} role="group" aria-label="${say("旅行内容", "Trip contents")}">
       <button id="entries" aria-pressed="true" aria-controls="records">${say("记录", "Records")}</button>
       <button id="highlights" aria-pressed="false" aria-controls="days">${say("作品", "Highlights")}</button></div>
       <button id="refresh-records" class="small light">${say("刷新", "Refresh")}</button></div>
@@ -1737,10 +1741,10 @@ async function trip(name) {
           <p class="quiet" id="printedmsg"></p>` : `<p class="quiet">${LANG[lang(t)]}</p>`}` : ""}
       `) : ""}
     ${sheet("waysheet", UNDERWAY, `<div id="ways">${underway(name, t, roll)}</div>
-      ${adds ? `<details class="fold" id="originals"><summary>${say("原片", "Originals")}<small>${accounts() ? owns ? say("可撤回这里列出的任意原片，也可更改自己上传的原片的可见范围", "Withdraw any original listed here, or change who can see your own")
+      ${adds || t.recovery ? `<details class="fold" id="originals"><summary>${say("原片", "Originals")}<small>${t.recovery ? say("可撤回原片", "Withdraw originals") : accounts() ? owns ? say("可撤回这里列出的任意原片，也可更改自己上传的原片的可见范围", "Withdraw any original listed here, or change who can see your own")
       : say("可撤回自己上传的原片，或更改可见范围", "Withdraw your originals or change who can see them") : say("可撤回任意原片", "Withdraw any original")}</small></summary><div id="sent"></div></details>` : ""}
       ${adds && t.jobs.length ? `<table><tr><th>${say("最近的任务", "Recent tasks")}</th><th>${say("结果", "Result")}</th><th>${say("用时", "Duration")}</th></tr>${t.jobs.map(j => `<tr><td>${esc(j.kind)} ${esc(j.options && j.options.date || "")}</td><td>${esc(j.state)}${j.exit ? " · " + j.exit : ""}</td><td>${j.seconds ? j.seconds + say(" 秒", " s") : ""}</td></tr>`).join("")}</table>` : ""}`)}
-    ${accounts() ? sheet("people", peopleTitle, `
+    ${accounts() && !t.recovery ? sheet("people", peopleTitle, `
       ${owns ? `<div id="asking">${askingTable(asked)}</div>` : ""}
       <table id="folk">${folk()}</table>
       <div id="faces">${facing()}</div>
@@ -1782,6 +1786,7 @@ async function trip(name) {
   const panel = $("records"), heading = $("counts");
   const select = records => {
     if (!panel) return;
+    if (!records) stopRecording();
     panel.hidden = !records;
     $("days").hidden = records;
     $("entries").setAttribute("aria-pressed", String(records));
@@ -1816,13 +1821,16 @@ async function trip(name) {
         unheard(records);
         return;
       }
+      stopRecording();
       panel.innerHTML = '<p class="quiet" role="status"></p>';
       if (records.message !== SIGNED_OUT) failure(panel.firstChild, say("无法读取记录。", "Couldn’t load the records. ") + cause(records), records, loadRecords);
       return;
     }
     const next = recordGrid(name, records, names, adds);
     if (next !== lastRecords || !panel.querySelector(".record-day")) {
+      stopRecording();
       refreshPictures(panel, next);
+      if (t.recovery) panel.querySelectorAll("[data-sensitive]").forEach(button => button.remove());
       for (const bubble of panel.querySelectorAll(".voice-note [data-seconds]")) {
         bubble.style.flexGrow = Math.sqrt(Math.max(0, Math.min(60, +bubble.dataset.seconds) - 1) / 59);
       }
@@ -1842,7 +1850,31 @@ async function trip(name) {
   if (panel) {
     panel.addEventListener("click", async e => {
       const reveal = e.target.closest("[data-reveal]"), mark = e.target.closest("[data-sensitive]"), li = e.target.closest("li[data-entry]");
-      if (reveal && li) {
+      const play = e.target.closest("[data-play]");
+      if (play && li) {
+        stopRecording();
+        const player = document.createElement(play.dataset.play);
+        player.controls = player.playsInline = true;
+        player.setAttribute("aria-label", play.getAttribute("aria-label") || play.textContent);
+        play.hidden = true;
+        play.after(player);
+        stopRecording = () => {
+          stopRecording = () => {};
+          player.onerror = player.onended = null;
+          player.pause();
+          player.removeAttribute("src");
+          player.load();
+          player.remove();
+          play.hidden = false;
+        };
+        player.onended = stopRecording;
+        player.onerror = () => {
+          stopRecording();
+          play.textContent = say("无法播放，重试", "Retry playback");
+        };
+        player.src = ROOT + "trips/" + encodeURIComponent(name) + "/records/" + encodeURIComponent(li.dataset.entry) + "/play";
+        player.play().catch(() => {});
+      } else if (reveal && li) {
         const img = li.querySelector("img");
         img.src = img.getAttribute("src").split("?")[0] + "?reveal=1";
         li.classList.remove("blurred");
@@ -1898,6 +1930,8 @@ async function trip(name) {
       });
     };
     requestMake(name, $("prepare"), $("unsorted"), "", say("照片整理失败。", "Couldn’t sort photos. "), made);
+  }
+  if (adds || t.recovery) {
     // The originals the caller may withdraw, each photograph once with its files, read when the fold opens.
     const sent = $("sent"), originals = $("originals");
     const list = async () => {
@@ -1906,7 +1940,7 @@ async function trip(name) {
       for (const f of files) ((rolls[f.device] ||= {})[family(f.name)] ||= []).push(f);
       sent.innerHTML = Object.entries(rolls).map(([d, photos]) => `<details class="fold near" data-roll="${esc(d)}"${open.has(d) ? " open" : ""}>
         <summary>${esc(roll(d))}<small>${say(`${Object.keys(photos).length} 张`, many(Object.keys(photos).length, "photo"))}</small></summary><table>${Object.values(photos).map(fs => {
-          const only = fs.some(f => f.visible === "author"), mine = accounts() && fs[0].person === me.person, named = esc(fs.map(f => f.name).join(say("、", ", ")));
+          const only = fs.some(f => f.visible === "author"), mine = accounts() && !t.recovery && fs[0].person === me.person, named = esc(fs.map(f => f.name).join(say("、", ", ")));
           return `<tr><td>${fs.map(f => esc(f.name)).join("<br>")}${only ? `<br><small class="quiet">${say("仅自己可见", "Only me")}</small>` : ""}</td><td class="size">${sized(fs.reduce((a, f) => a + f.size, 0))}</td>
           <td><div class="acts">${mine ? `<button class="small light" data-seen="${only ? "trip" : "author"}" data-of="${esc(fs[0].sha256)}" data-names="${named}">${only
             ? say("设为所有成员可见", "Share with everyone in this trip") : say("仅自己可见", "Only me")}</button>` : ""}<button class="small light" data-sha="${esc(fs[0].sha256)}" data-names="${named}">${say("撤回", "Withdraw")}</button></div></td></tr>`;
@@ -1926,6 +1960,7 @@ async function trip(name) {
       update(await api("trips/" + name));
     };
     kept = now => {
+      if (t.recovery) return;
       const box = $("onlyme"), n = now.only_me || 0;
       box.hidden = !n;
       if (!n) return;
@@ -1963,7 +1998,7 @@ async function trip(name) {
       } catch (err) { button.disabled = false; alert(say("撤回失败。", "Couldn’t withdraw the original. ") + why(err)); }
     };
   }
-  if (owns) {
+  if (owns && !t.recovery) {
     booker(name, made);
     let printed = lang(t);
     $("printed").onchange = async e => {
@@ -1978,9 +2013,11 @@ async function trip(name) {
       } catch (err) { e.target.value = printed; $("printedmsg").textContent = say("更改失败。", "Couldn’t save changes. ") + why(err); }
       e.target.disabled = false;
     };
+  }
+  if (owns) {
     $("drop").onclick = async () => {
-      const typed = prompt(say(`删除这趟旅行后，所有原片、每日作品和纪念册都将永久删除。请输入旅行标题“${t.title}”确认删除。`,
-        `Deleting this trip permanently removes all its originals, daily highlights and the book. Type the trip title “${t.title}” to confirm.`));
+      const typed = prompt(say(`这趟旅行及其记录和作品将永久删除。${others ? "其他成员的私人记录会转到他们各自的账号中。" : ""}请输入“${t.title}”确认删除。`,
+        `This permanently deletes the trip, its records and creations. ${others ? "Other members keep their private records in their own accounts. " : ""}Type “${t.title}” to confirm.`));
       if (typed === null) return;
       if (typed.trim() !== t.title.trim()) return alert(say("标题不匹配，未删除旅行。", "The title didn’t match. Nothing was deleted."));
       try { await post(`trips/${name}/remove`); location.hash = "#/"; }
@@ -1990,7 +2027,7 @@ async function trip(name) {
       }
     };
   }
-  if (accounts()) {
+  if (accounts() && !t.recovery) {
     const fold = $("people"), round = paging, current = () => round === paging && fold.isConnected;
     // The requests that wait and the people in the trip, read again every few seconds while the fold is open, as
     // people ask and join.
@@ -2098,9 +2135,9 @@ async function trip(name) {
         return;
       }
       const p = out && people.find(x => x.person === out.dataset.out);
-      if (!p || !confirm(p.you ? say("离开后，你将无法再查看这趟旅行。你与这趟旅行共享的原片会保留在旅行中，如需删除，请先在“原片”中撤回。仅自己可见的原片会在你离开时删除。",
-        "If you leave, you’ll lose access to this trip. The originals you shared with it stay unless you withdraw them under Originals first. Those visible only to you are deleted when you leave.")
-        : say(`将 ${p.name} 移出这趟旅行？${p.name} 与这趟旅行共享的原片会保留在旅行中，仅 ${p.name} 自己可见的原片会被删除。`, `Remove ${p.name} from this trip? The originals ${p.name} shared with the trip will stay in it, and those visible only to ${p.name} will be deleted.`))) return;
+      if (!p || !confirm(p.you ? say("离开后，你将无法再查看这趟旅行。已共享的记录会留在这里，如需撤回，请先操作。私人记录会转到只有你能查看的旅行中。",
+        "You’ll lose access to this trip. Shared records stay unless you withdraw them first. Your private records move to a trip only you can see.")
+        : say(`将 ${p.name} 移出这趟旅行？已共享的记录会留下，私人记录由本人保留。`, `Remove ${p.name} from this trip? Their shared records stay here. They keep their private records.`))) return;
       try {
         await post(`trips/${name}/people/${encodeURIComponent(p.person)}/remove`);
         if (p.you) location.hash = "#/"; else route();
@@ -3428,7 +3465,7 @@ async function build(name, date) {
 async function account(box) {
   const [devices, list, s] = await Promise.all([api("devices"), api("trips"), service().catch(() => null)]);
   const keys = passkeyed(s) ? await api("passkeys") : null, mails = Boolean(s && s.email);
-  const titles = Object.fromEntries(list.map(t => [t.trip, t.title])), ours = list.filter(t => t.role !== "viewer");
+  const titles = Object.fromEntries(list.map(t => [t.trip, t.title])), ours = list.filter(t => t.role !== "viewer" && !t.recovery);
   const always = () => me.faces ? say("取消对所有旅行的统一授权", "Stop agreeing for every trip") : say("对我参加的所有旅行统一授权", "Agree for every trip I’m in");
   box.innerHTML = `<p class="who">${esc(me.name)}</p>
     ${mails ? `<h2>${say("邮箱", "Email")}</h2><div class="row"><span class="mailbox">${esc(me.email || "")}</span><button class="small light" id="mailedit">${me.email
@@ -3458,8 +3495,8 @@ async function account(box) {
     <details><summary>${say("人脸识别", "Face recognition")}</summary><p class="quiet">${say("每趟旅行都要全员同意，才会开启人脸识别。在这里同意，适用于你参加的所有旅行，你仍可以在任意一趟旅行中单独撤回。梧桐记只在每趟旅行内比对人脸，不跨旅行比对，也不与任何外部资料比对，只认出有人标记过的成员，也不会为旅行以外的任何人标注姓名。",
       "Face recognition is on in a trip only while everyone in it agrees. Agreeing here counts for every trip you’re in, and you can still withdraw in any one trip. Sycamo compares faces only within each trip, never across trips or with anything outside them, names only the members someone has marked and never names anyone outside the trip.")}</p>
     <div class="row"><button class="light" id="always">${always()}</button></div></details>
-    <details><summary>${say("删除账号", "Delete account")}</summary><p class="quiet">${say("删除账号后，你创建的旅行会被永久删除。你将退出其他所有旅行，上传到其中的原片也会撤回。此操作无法撤销。",
-      "Deleting your account permanently deletes the trips you created. You’ll leave all other trips and your uploads to them will be withdrawn. This can’t be undone.")}</p>
+    <details><summary>${say("删除账号", "Delete account")}</summary><p class="quiet">${say("你创建的旅行和你的私人记录会永久删除。其他成员会保留各自的私人记录。你将退出其余旅行并撤回上传的原片。此操作无法撤销。",
+      "This permanently deletes your trips and private records. Other members keep their own private records. You’ll leave all other trips and your uploads to them will be withdrawn. This can’t be undone.")}</p>
     <div class="row"><button id="forsake" class="light danger">${say("删除我的账号", "Delete my account")}</button></div></details>`;
   const $ = id => document.getElementById(id);
   // A code to type on the device to be let in, in two groups of five.
@@ -3596,6 +3633,7 @@ async function reviewing() {
 }
 
 async function route() {
+  stopRecording();
   clearTimeout(ticking);
   tracking++;
   const round = ++paging;

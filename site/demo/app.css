@@ -279,7 +279,10 @@ html:not([lang="en"]) .lede .eyebrow { letter-spacing: .05em; }
 .case .shown.open img { filter: none; }
 .case .shown.open span { display: none; }
 .case textarea { width: 100%; margin-top: 8px; }
-.voice-note { display: flex; align-items: center; gap: 7px; color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
+.voice-note { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0; background: none; gap: 7px; color: var(--soft); font-size: 13px; font-variant-numeric: tabular-nums; }
+.record-grid [data-play="video"] { width: 100%; padding-inline: 6px; font-size: 14px; }
+.record-grid li:has(audio, video) { grid-column: 1 / -1; }
+.record-grid audio, .record-grid video { display: block; width: min(100%, 520px); max-height: 65vh; border-radius: 12px; }
 .voice-note span { flex: 0 0 44px; display: flex; align-items: center; padding: 9px 12px; border-radius: 14px 14px 14px 4px;
   background: var(--tint); color: var(--accent); }
 .voice-note time { min-width: 6ch; }
